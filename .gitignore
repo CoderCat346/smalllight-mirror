@@ -19,7 +19,7 @@ captures/
 keystore.properties
 signing/
 
-# Upstream reference clones (see docs/decisions/0002)
+# Upstream reference clones (see docs/references.md)
 reference/
 
 # Test output

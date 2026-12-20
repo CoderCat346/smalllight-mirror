@@ -6,9 +6,11 @@ swaps it in place of the original.
 
 Made by [farba](https://farba.codeberg.page).
 
-> **Status:** v0.1 shell. The app builds and installs; the screens, theme and
-> navigation are in place. Scanning and the compression engine are the next
-> milestones — nothing in this build touches your files yet, and the UI says so.
+> **Status:** v0.2 scan and plan, read-only. The app builds and installs; with
+> All-files access it scans images, videos and PDFs, shows an estimated
+> "reclaimable" number and the biggest predicted wins, and re-plans quietly
+> when the library changes. **Nothing writes to your files yet** — the
+> compression engine is the next milestone, and the UI says so.
 
 ## What it does
 

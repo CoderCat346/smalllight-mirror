@@ -10,13 +10,15 @@ what it did.
 - Advanced / How it works / About screens (content real, actions stubbed).
 - Gradle wrapper, CI-ready build, ADRs 0001–0009.
 
-## v0.2 — Scan and plan, read-only
+## v0.2 — Scan and plan, read-only *(built, awaiting device test)*
 
-- All-files permission flow with explainer.
-- MediaStore scan, fingerprint cache, exclusions.
-- Real "reclaimable" estimate and a per-file preview list.
-- Dry run: nothing is written. This is the milestone where the numbers get
-  honest.
+- All-files permission explainer and Settings hand-off, legacy runtime
+  permissions on API 26–29.
+- Multi-volume MediaStore scan (images, videos, PDFs), exclusions, snapshot
+  index and debounced `ContentObserver` re-plan (ADR 0010).
+- Real "reclaimable" estimate and per-file preview dialog; nothing written.
+- Fingerprint cache moved to v0.3 with the journal — hashing only pays off
+  against persistent identity (ADR 0003, 0010).
 
 ## v0.3 — Images
 

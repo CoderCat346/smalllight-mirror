@@ -12,6 +12,7 @@ and the alternatives we rejected.
 | `architecture.md` | How the app is put together: layers, data flow, state machine |
 | `testing.md` | Test strategy, fixtures, how to run things |
 | `device-matrix.md` | What has actually run on real phones, and known constraints |
+| `references.md` | Upstream projects examined, and what we took from each |
 | `roadmap.md` | What ships in which version |
 | `open-questions.md` | Decisions still waiting on the product owner |
 

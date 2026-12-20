@@ -3,13 +3,57 @@
     <string name="app_name">Small Light</string>
 
     <string name="cta_free_up">Free up\nspace</string>
+    <string name="cta_allow">Allow\naccess</string>
     <string name="cta_hint">Scan the phone, then compress what can shrink.</string>
 
     <string name="mode_space_saver">Space saver</string>
     <string name="mode_super_saver">Super space saver</string>
 
-    <string name="status_idle">Nothing scanned yet</string>
-    <string name="status_shell_note">This build is the interface only. Scanning and compression arrive in the next milestones.</string>
+    <string name="state_perm_title">Storage access needed</string>
+    <string name="state_perm_body">Android calls this All-files access. Small Light needs it to read your photos, videos and PDFs and to replace them in place. Nothing leaves your phone.</string>
+    <string name="state_perm_legacy">Small Light needs permission to read and change files stored on this device.</string>
+    <string name="state_perm_caption">Tap the button to grant it, then come back.</string>
+
+    <string name="state_scanning_title">Looking through your library…</string>
+    <string name="state_scanning_body">Counting photos, videos and PDFs, and estimating what could shrink.</string>
+
+    <string name="state_failed_title">Couldn\'t read your library</string>
+    <string name="state_failed_caption">Tap the button to try again.</string>
+
+    <string name="state_ready_title">About %1$s can be reclaimed</string>
+    <string name="state_ready_empty_title">Nothing to reclaim right now</string>
+    <string name="state_ready_body_shrink">%1$s could shrink.</string>
+    <string name="state_ready_body_none">No photo or video qualifies under %1$s right now.</string>
+    <string name="state_ready_body_skipped">%1$d files skipped as too small, already efficient or unsupported.</string>
+    <string name="state_ready_caption">Estimate only — nothing has been changed yet.</string>
+    <string name="scan_again">Scan again</string>
+
+    <plurals name="photos_count">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+
+    <plurals name="videos_count">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+
+    <plurals name="pdfs_pending">
+        <item quantity="one">%d PDF is waiting for PDF compression.</item>
+        <item quantity="other">%d PDFs are waiting for PDF compression.</item>
+    </plurals>
+
+    <string name="perm_dialog_title">Allow storage access</string>
+    <string name="perm_dialog_open_settings">Open settings</string>
+    <string name="perm_dialog_allow">Allow</string>
+    <string name="perm_dialog_dismiss">Not now</string>
+
+    <string name="plan_dialog_title">The plan</string>
+    <string name="plan_dialog_summary">Up to about %1$s could come back under %2$s. Biggest wins:</string>
+    <string name="plan_dialog_more">…and %1$d more files.</string>
+    <string name="plan_dialog_empty">No photo or video qualifies under %1$s right now.</string>
+    <string name="plan_dialog_note">Nothing has been changed. Compression itself is not part of this build yet — this is what it would run.</string>
+    <string name="close">Close</string>
 
     <string name="menu_advanced">Advanced</string>
     <string name="menu_how">How it works</string>

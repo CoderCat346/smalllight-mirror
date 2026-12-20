@@ -29,19 +29,25 @@ without a phone.
 scan ──► plan ──► confirm ──► execute ──► verify ──► replace ──► report
   │        │                     │
   │        └─ dry-run numbers    └─ foreground service, one file at a time
-  └─ MediaStore query + fingerprint cache
+  └─ MediaStore query per volume + in-memory snapshot diff (ADR 0010)
 ```
 
-**Scan.** Query `MediaStore.Files` for images, videos and PDFs on all volumes.
-For each: size, mime, date, bucket, duration/dimensions where cheap. Skip
-excluded paths (Android/data, obb, `.nomedia`, app-private dirs) and files
-below 512 KB. Fingerprint only files not seen before, with bounded parallelism.
+**Scan.** Query the typed `Images` and `Video` collections and `Files` for PDFs,
+on every external volume. For each: size, mime, date, dimensions, duration
+where cheap. Skip excluded paths (`Android/data`, `Android/obb`,
+`*.smalllight.tmp`) and files below 512 KB. Build a compact `LibrarySnapshot`
+(volume, id, size, mtime, kind) sorted by (volume, id) so a re-scan is a cheap
+O(n) merge-diff. Content fingerprints and the persistent cache arrive with the
+Room journal in v0.3 (ADR 0003, 0010).
 
-**Plan.** For each candidate, ask the engine for an *estimate* (no encoding):
-target bitrate × duration for video, pixel budget for images, embedded image
-bytes for PDFs. Apply the policy guards (ADR 0003). Produce an ordered list
-plus a headline number: "3.8 GB reclaimable". The order puts small images first
-(fast wins, good progress) and long videos last (heat).
+**Plan.** `Planner` asks `SavingsEstimator` — pure Kotlin, metadata only, no
+encoding — what each candidate would weigh after compression: a monotonic
+rate/quality curve for images, bpp × resolution × fps plus an AAC audio budget
+for video. PDFs are `EstimatePending` until the PDF engine can predict them
+(ADR 0006). Apply the policy guards (≥10 % saving, ≥512 KB, ADR 0003). Produce
+an ordered list plus a headline number: "3.8 GB reclaimable". The order puts
+small images first (fast wins, good progress) and videos last (heat); the
+preview list shows the biggest predicted wins first.
 
 **Confirm.** The user sees the number, the mode, and what will not be touched.
 Super mode adds an explicit acknowledgement.
@@ -78,11 +84,14 @@ the planner flags those before the run so the user is not surprised.
 
 ## Threading
 
-- `Dispatchers.IO` for filesystem and MediaStore, with a semaphore of 4 for
-  scans.
-- One dedicated single-thread dispatcher for encoding. Hardware codecs do not
-  like two jobs at once on mid-range SoCs, and serial execution keeps thermal
-  behaviour predictable.
+- `Dispatchers.IO` for filesystem and MediaStore reads (the scanner is one
+  query per collection per volume). Planning runs on `Dispatchers.Default`.
+- A 1.2 s debounce coalesces `ContentObserver` bursts; silent rescans diff
+  the snapshot before touching the UI, and never replace good numbers with an
+  error state.
+- One dedicated single-thread dispatcher for encoding (v0.3+). Hardware
+  codecs do not like two jobs at once on mid-range SoCs, and serial execution
+  keeps thermal behaviour predictable.
 - The journal is the only shared mutable state, and it is written through Room
   transactions.
 

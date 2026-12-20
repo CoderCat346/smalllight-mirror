@@ -1,5 +1,6 @@
 package page.farba.smalllight.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,12 +21,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import page.farba.smalllight.R
+import page.farba.smalllight.core.CompressionMode
 import page.farba.smalllight.ui.theme.Ink
 import page.farba.smalllight.ui.theme.PaperMuted
 
-enum class CompressionMode(val labelRes: Int) {
-    SpaceSaver(R.string.mode_space_saver),
-    SuperSaver(R.string.mode_super_saver),
+@StringRes
+fun CompressionMode.labelRes(): Int = when (this) {
+    CompressionMode.SpaceSaver -> R.string.mode_space_saver
+    CompressionMode.SuperSaver -> R.string.mode_super_saver
 }
 
 /**
@@ -65,7 +68,7 @@ fun ModeSelector(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(candidate.labelRes),
+                    text = stringResource(candidate.labelRes()),
                     style = MaterialTheme.typography.labelLarge,
                     color = content,
                     maxLines = 1,
