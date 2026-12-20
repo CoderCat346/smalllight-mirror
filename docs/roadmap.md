@@ -3,7 +3,7 @@
 Each milestone ends with a build that installs, runs, and does not lie about
 what it did.
 
-## v0.1 — Shell *(current)*
+## v0.1 — Shell *(done — commit 4883831)*
 
 - Compose app, dark-first theme, app icon.
 - Home: large CTA, mode switch, top bar with the three-dot menu.

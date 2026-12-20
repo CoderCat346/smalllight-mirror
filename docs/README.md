@@ -11,8 +11,11 @@ and the alternatives we rejected.
 | `decisions/` | Architecture decision records (ADRs), numbered, never deleted |
 | `architecture.md` | How the app is put together: layers, data flow, state machine |
 | `testing.md` | Test strategy, fixtures, how to run things |
+| `device-matrix.md` | What has actually run on real phones, and known constraints |
 | `roadmap.md` | What ships in which version |
 | `open-questions.md` | Decisions still waiting on the product owner |
+
+Test code and fixtures live at the repository root in `tests/` (ADR 0008).
 
 ## How decisions are recorded
 

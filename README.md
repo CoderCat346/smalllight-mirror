@@ -6,8 +6,9 @@ swaps it in place of the original.
 
 Made by [farba](https://farba.codeberg.page).
 
-> **Status:** early development. The UI shell builds; the compression engine is
-> being written. Nothing here is safe to run against a real photo library yet.
+> **Status:** v0.1 shell. The app builds and installs; the screens, theme and
+> navigation are in place. Scanning and the compression engine are the next
+> milestones — nothing in this build touches your files yet, and the UI says so.
 
 ## What it does
 
