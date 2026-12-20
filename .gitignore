@@ -1,0 +1,32 @@
+# Gradle / Android
+.gradle/
+build/
+**/build/
+local.properties
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+*.hprof
+
+# Signing material — never commit
+*.jks
+*.keystore
+keystore.properties
+signing/
+
+# Upstream reference clones (see docs/decisions/0002)
+reference/
+
+# Test output
+tests/**/build/
+tests/reports/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~
