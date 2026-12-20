@@ -1,0 +1,349 @@
+package page.farba.smalllight.ui.advanced
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import page.farba.smalllight.ui.components.AppBar
+import page.farba.smalllight.ui.theme.Amber
+import page.farba.smalllight.ui.theme.Danger
+import page.farba.smalllight.ui.theme.Ink
+import page.farba.smalllight.ui.theme.Outline
+import page.farba.smalllight.ui.theme.Paper
+import page.farba.smalllight.ui.theme.PaperMuted
+import page.farba.smalllight.ui.theme.SurfaceRaised
+
+private enum class VideoCodec(val label: String) {
+    H264("H.264"),
+    HEVC("HEVC"),
+}
+
+/**
+ * v0.1: the controls exist so the shape can be judged, but nothing here is
+ * wired to an engine yet. The banner says so rather than pretending.
+ */
+@Composable
+fun AdvancedScreen(onBack: () -> Unit) {
+    var imageQuality by rememberSaveable { mutableStateOf(80) }
+    var maxDimension by rememberSaveable { mutableStateOf(2048) }
+    var codec by rememberSaveable { mutableStateOf(VideoCodec.H264) }
+    var shareIntake by rememberSaveable { mutableStateOf(true) }
+    var onlyCharging by rememberSaveable { mutableStateOf(false) }
+    var keepScreenOn by rememberSaveable { mutableStateOf(false) }
+    var comingSoon by remember { mutableStateOf<String?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .padding(horizontal = 20.dp),
+    ) {
+        AppBar(title = "Advanced", onBack = onBack)
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp),
+        ) {
+            PreviewBanner()
+
+            SectionHeader("Compression")
+            SliderSetting(
+                title = "Image quality",
+                valueText = "$imageQuality %",
+                value = imageQuality.toFloat(),
+                range = 60f..95f,
+                steps = 6,
+                onValueChange = { imageQuality = it.toInt() },
+            )
+            SliderSetting(
+                title = "Longest image side",
+                valueText = "$maxDimension px",
+                value = maxDimension.toFloat(),
+                range = 1024f..4096f,
+                steps = 5,
+                onValueChange = { maxDimension = it.toInt() },
+            )
+            CodecSetting(selected = codec, onSelect = { codec = it })
+
+            SectionHeader("Scope")
+            NavSetting(
+                title = "Exceptions",
+                subtitle = "Folders and files that are never touched",
+                onClick = { comingSoon = "Exceptions" },
+            )
+            NavSetting(
+                title = "Only these folders",
+                subtitle = "Run a pass over one folder instead of everything",
+                onClick = { comingSoon = "Only these folders" },
+            )
+            NavSetting(
+                title = "Compress a single file",
+                subtitle = "Pick one photo, video or PDF",
+                onClick = { comingSoon = "Single file compression" },
+            )
+            SwitchSetting(
+                title = "Share to compress",
+                subtitle = "Accept files from Android's share sheet",
+                checked = shareIntake,
+                onCheckedChange = { shareIntake = it },
+            )
+
+            SectionHeader("When to run")
+            SwitchSetting(
+                title = "Only while charging",
+                subtitle = "Best for a full library on a hot afternoon",
+                checked = onlyCharging,
+                onCheckedChange = { onlyCharging = it },
+            )
+            SwitchSetting(
+                title = "Keep the screen on",
+                subtitle = "Useful while watching the first run",
+                checked = keepScreenOn,
+                onCheckedChange = { keepScreenOn = it },
+            )
+
+            Spacer(Modifier.height(28.dp))
+            TextButton(
+                onClick = { confirmReset = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Reset to defaults",
+                    color = Danger,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+
+    comingSoon?.let { feature ->
+        AlertDialog(
+            onDismissRequest = { comingSoon = null },
+            containerColor = SurfaceRaised,
+            title = { Text("Not in this build") },
+            text = {
+                Text(
+                    text = "“$feature” is planned for a later milestone. " +
+                        "This build is the interface only — nothing is compressed yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { comingSoon = null }) {
+                    Text("OK", color = Amber)
+                }
+            },
+        )
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            containerColor = SurfaceRaised,
+            title = { Text("Reset to defaults?") },
+            text = {
+                Text(
+                    text = "Image quality, size limits, codec and behaviour switches " +
+                        "go back to their starting values.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        imageQuality = 80
+                        maxDimension = 2048
+                        codec = VideoCodec.H264
+                        shareIntake = true
+                        onlyCharging = false
+                        keepScreenOn = false
+                        confirmReset = false
+                    },
+                ) {
+                    Text("Reset", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) {
+                    Text("Cancel", color = PaperMuted)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PreviewBanner() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Amber.copy(alpha = 0.10f))
+            .border(1.dp, Amber.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Preview build — these settings are not applied yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Amber,
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = PaperMuted,
+        letterSpacing = 1.2.sp,
+        modifier = Modifier.padding(top = 26.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SliderSetting(
+    title: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = Paper)
+            Text(valueText, style = MaterialTheme.typography.bodyMedium, color = Amber)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            steps = steps,
+        )
+    }
+}
+
+@Composable
+private fun CodecSetting(selected: VideoCodec, onSelect: (VideoCodec) -> Unit) {
+    Column(Modifier.padding(vertical = 12.dp)) {
+        Text("Video codec", style = MaterialTheme.typography.bodyLarge, color = Paper)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "H.264 plays everywhere. HEVC is smaller but needs a newer phone.",
+            style = MaterialTheme.typography.bodySmall,
+            color = PaperMuted,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VideoCodec.entries.forEach { candidate ->
+                val isSelected = candidate == selected
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isSelected) Amber else SurfaceRaised)
+                        .clickable { onSelect(candidate) }
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        text = candidate.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) Ink else PaperMuted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavSetting(title: String, subtitle: String, onClick: () -> Unit) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = Paper)
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = PaperMuted)
+            }
+            Text("›", fontSize = 24.sp, color = PaperMuted)
+        }
+        HorizontalDivider(color = Outline.copy(alpha = 0.6f))
+    }
+}
+
+@Composable
+private fun SwitchSetting(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = Paper)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = PaperMuted,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+    HorizontalDivider(color = Outline.copy(alpha = 0.6f))
+}

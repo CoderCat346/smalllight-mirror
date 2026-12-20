@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Halo: the light reaching a little further than the lamp. -->
+    <path
+        android:pathData="M54,54m-30,0a30,30 0 1,0 60,0a30,30 0 1,0 -60,0"
+        android:strokeColor="#FFB454"
+        android:strokeWidth="2"
+        android:strokeAlpha="0.35" />
+
+    <!-- The small light itself. -->
+    <path
+        android:pathData="M54,54m-15,0a15,15 0 1,0 30,0a15,15 0 1,0 -30,0"
+        android:fillColor="#FFC978" />
+</vector>

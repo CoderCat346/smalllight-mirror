@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Small Light</string>
+
+    <string name="cta_free_up">Free up\nspace</string>
+    <string name="cta_hint">Scan the phone, then compress what can shrink.</string>
+
+    <string name="mode_space_saver">Space saver</string>
+    <string name="mode_super_saver">Super space saver</string>
+
+    <string name="status_idle">Nothing scanned yet</string>
+    <string name="status_shell_note">This build is the interface only. Scanning and compression arrive in the next milestones.</string>
+
+    <string name="menu_advanced">Advanced</string>
+    <string name="menu_how">How it works</string>
+    <string name="menu_about">About</string>
+
+    <string name="back">Back</string>
+    <string name="more">More options</string>
+
+    <string name="super_title">Super space saver</string>
+    <string name="super_body">This mode compresses harder. Photos get softer, and video can look blurry on a large screen. You will notice the difference on some files.</string>
+    <string name="super_confirm">I understand, use it</string>
+    <string name="super_checkbox">I understand the quality may drop</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="coming_soon_title">Not in this build</string>
+    <string name="coming_soon_body">This control is part of the planned feature set. The compression engine and its settings arrive in the next milestones.</string>
+    <string name="ok">OK</string>
+</resources>
