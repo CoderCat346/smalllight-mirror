@@ -29,6 +29,15 @@ data class Policy(
     val canDecodeAvif: Boolean = true,
     val canEncodeLosslessWebp: Boolean = true,
 ) {
+    /**
+     * Stable identifier written into the embedded marker (ADR 0003). Any knob
+     * that changes the output bytes must appear here so a marker from an
+     * older/different policy is never mistaken for the current one.
+     */
+    val policyId: String
+        get() = "${mode.name.lowercase()}:q$imageQuality:d$maxImageDimension:" +
+            "${videoCodec.name}:v$maxVideoLongSide:b$videoBitsPerPixel"
+
     companion object {
         /**
          * Space saver: what you cannot see at normal viewing distance on a phone.

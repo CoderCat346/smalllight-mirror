@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import page.farba.smalllight.core.LibrarySnapshot
 import page.farba.smalllight.core.MediaCandidate
 import page.farba.smalllight.core.MediaKind
+import page.farba.smalllight.core.PathPolicy
 import java.io.File
 
 /**
@@ -195,10 +196,7 @@ class MediaStoreScanner(private val context: Context) {
         }
     }
 
-    private fun isExcludedPath(path: String): Boolean =
-        path.contains("/Android/data/") ||
-            path.contains("/Android/obb/") ||
-            path.endsWith(".smalllight.tmp")
+    private fun isExcludedPath(path: String): Boolean = PathPolicy.isExcluded(path)
 
     /** Cached column indices for one cursor. Absent optional columns are -1. */
     private class Columns(cursor: Cursor) {

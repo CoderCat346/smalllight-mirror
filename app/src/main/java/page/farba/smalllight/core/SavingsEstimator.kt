@@ -28,39 +28,47 @@ class SavingsEstimator {
     }
 
     private fun estimateImage(candidate: MediaCandidate, policy: Policy): Decision {
-        val mime = candidate.mimeType.lowercase()
-        val supported = when (mime) {
-            "image/jpeg", "image/jpg", "image/webp" -> true
-            "image/png" -> policy.canEncodeLosslessWebp
-            "image/heic", "image/heif" -> policy.canDecodeHeic
-            "image/avif" -> policy.canDecodeAvif
-            else -> false
+        if (!ImageTargets.isSupportedMime(candidate.mimeType, policy)) {
+            return Decision.Skip(SkipReason.UnsupportedFormat)
         }
-        if (!supported) return Decision.Skip(SkipReason.UnsupportedFormat)
-
         if (candidate.width <= 0 || candidate.height <= 0) {
             return Decision.Skip(SkipReason.UnknownDimensions)
         }
-
-        val longSide = max(candidate.width, candidate.height)
-        val scale = min(1.0, policy.maxImageDimension.toDouble() / longSide)
-        val outWidth = (candidate.width * scale).roundToInt().coerceAtLeast(1)
-        val outHeight = (candidate.height * scale).roundToInt().coerceAtLeast(1)
-
-        // PNG/WebP sources become lossy WebP like photos; PNG keeps lossless
-        // WebP only when the platform can encode it, which is handled above.
-        val after = estimateImageBytes(outWidth, outHeight, policy.imageQuality)
-        return decide(candidate.sizeBytes, after, policy)
+        val target = ImageTargets.plan(candidate.width, candidate.height, candidate.mimeType, policy)
+        return when (target) {
+            is ImageTargetDecision.Skip -> Decision.Skip(target.reason)
+            is ImageTargetDecision.Encode -> {
+                val encoding = target.encoding
+                val after = estimateImageBytes(
+                    encoding.width,
+                    encoding.height,
+                    encoding.quality,
+                    lossless = encoding.lossless,
+                )
+                decide(candidate.sizeBytes, after, policy)
+            }
+        }
     }
 
     /**
      * Approximate WebP size for an image of [width] x [height] at quality
-     * 50–100. Exponential in quality: every 10 points costs roughly 65 % more
-     * bytes, which matches the shape of WebP's rate/quality curve.
+     * 50–100. Lossy sizes are exponential in quality: every 10 points costs
+     * roughly 65 % more bytes, which matches the shape of WebP's rate/quality
+     * curve. Lossless output is predicted at a flat, deliberately
+     * conservative bits-per-pixel instead of the lossy curve.
      */
-    fun estimateImageBytes(width: Int, height: Int, quality: Int): Long {
+    fun estimateImageBytes(
+        width: Int,
+        height: Int,
+        quality: Int,
+        lossless: Boolean = false,
+    ): Long {
         val pixels = width.toDouble() * height.toDouble()
-        val bitsPerPixel = 0.20 * exp(0.052 * (quality - 50))
+        val bitsPerPixel = if (lossless) {
+            LOSSLESS_BITS_PER_PIXEL
+        } else {
+            0.20 * exp(0.052 * (quality - 50))
+        }
         return (pixels * bitsPerPixel / 8.0).toLong() + 2_048L
     }
 
@@ -108,6 +116,8 @@ class SavingsEstimator {
     }
 
     private companion object {
+        const val LOSSLESS_BITS_PER_PIXEL = 1.2
+
         val SUPPORTED_VIDEO_MIMES = setOf(
             "video/mp4",
             "video/quicktime",

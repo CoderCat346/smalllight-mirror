@@ -110,6 +110,18 @@ class SavingsEstimatorTest {
     }
 
     @Test
+    fun `lossless prediction is flatter than the lossy curve`() {
+        val pixels = 1080 * 2400
+        val lossless = estimator.estimateImageBytes(1080, 2400, 100, lossless = true)
+
+        // Independent of quality, sanity-bounded: 0.5–3 bits per pixel.
+        assertEquals(lossless, estimator.estimateImageBytes(1080, 2400, 60, lossless = true))
+        assertTrue(lossless > pixels * 0.5 / 8)
+        assertTrue(lossless < pixels * 3.0 / 8)
+        assertTrue(lossless > estimator.estimateImageBytes(1080, 2400, 80, lossless = false))
+    }
+
+    @Test
     fun `more pixels always predict more bytes`() {
         assertTrue(
             estimator.estimateImageBytes(1000, 1000, 80) < estimator.estimateImageBytes(2000, 2000, 80),

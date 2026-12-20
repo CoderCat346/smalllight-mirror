@@ -2,6 +2,7 @@ package page.farba.smalllight.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,6 +55,19 @@ class PolicyTest {
             hevc.effectiveVideoBitsPerPixel,
             1e-9,
         )
+    }
+
+    @Test
+    fun `policy id changes when any output knob changes`() {
+        val base = Policy.spaceSaver
+        val id = base.policyId
+
+        assertTrue(id.isNotBlank())
+        assertEquals(id, Policy.spaceSaver.policyId)
+        assertNotEquals(id, base.copy(imageQuality = 79).policyId)
+        assertNotEquals(id, base.copy(maxImageDimension = 2559).policyId)
+        assertNotEquals(id, base.copy(videoCodec = VideoCodec.HEVC).policyId)
+        assertNotEquals(id, Policy.superSaver.policyId)
     }
 
     @Test
