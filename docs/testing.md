@@ -3,7 +3,8 @@
 The app's failure mode is data loss, so tests are weighted towards *not
 destroying things* rather than towards coverage percentages.
 
-Current state: 86 JVM unit tests pass (`./gradlew :app:testDebugUnitTest`).
+Current state: JVM unit tests pass (`./gradlew :app:testDebugUnitTest`),
+including the new PDF estimator and Big Light tiling/naming tests.
 Instrumented tests compile (`:app:assembleDebugAndroidTest`) but have not run
 yet because no device is connected (`./gradlew connectedDebugAndroidTest`).
 
@@ -17,7 +18,8 @@ Pure Kotlin, no device, fast enough to run on every save.
 | --- | --- |
 | `SizeFormatTest` | Byte formatting stays human-readable across KB/MB/GB boundaries |
 | `PolicyTest` | Mode presets produce the documented targets; capability flags follow the Android version; HEVC efficiency factor applies; `policyId` changes with every output-affecting knob |
-| `SavingsEstimatorTest` | Estimates are monotonic in quality and pixels; super saver predicts smaller than space saver; skip rules (too small, already efficient, unsupported, unknown metadata) hold; video target sizes stay even and never upscale |
+| `SavingsEstimatorTest` | Estimates are monotonic in quality and pixels; super saver predicts smaller than space saver; skip rules (too small, already efficient, unsupported, unknown metadata) hold; video target sizes stay even and never upscale; PDF flat estimates are 15 % / 30 % and follow mode |
+| `EnhanceSpecTest` | Big Light long-side cap and padding to multiples of 4; tile inner regions cover every pixel exactly once; input windows stay in bounds, are multiples of 4 and contain their inner region; context only on sides with neighbours; output names never collide or equal the source; unsafe picker names are sanitised |
 | `PlannerTest` | Partitioning into eligible/pending/skipped, totals and savings, execution order (images → PDFs → videos, smallest first), top-savings preview, excluded prefixes, already-handled paths become skipped |
 | `ImageTargetsTest` | Size caps and quality per mode, orientation preserved, no upscaling, PNG lossless only on API 30+, HEIC/AVIF capability flags, output names change to `.webp` |
 | `PathPolicyTest` | `Android/data`, `Android/obb` and `.smalllight.tmp` excluded; temp path in the same directory; `.jpg`/`.png` → `.webp`, `-1`/`-2` collision suffixes, `.webp` source stays itself |
@@ -45,7 +47,8 @@ JVM.
 | `MediaStoreTest` *(next)* | planned | Row updated in place with `IS_PENDING` toggled; extension change inserts new row preserving `DATE_TAKEN`/`DATE_ADDED` and deletes the old one; fallback scanner path |
 | `InterruptionTest` *(next)* | planned | Process kill mid-encode (debug hook) leaves no `.tmp` and no damage on next sweep |
 | `VideoEngineTest` *(v0.4)* | planned | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
-| `PdfEngineTest` *(v0.5)* | planned | Scanned PDF shrinks, page count stable, text still extractable |
+| `PdfEngineTest` *(v0.4)* | planned (needs a fixture PDF) | Scanned PDF shrinks, page count stable, text still extractable, encrypted/JPEG-2000 inputs skipped, bad output rejected by PdfRenderer |
+| `EnhanceEngineTest` *(v0.5)* | planned | A degraded JPEG is enhanced to the same dimensions, output is saved as a new file, the source stays byte-identical, a second run creates `-big-light-2.jpg` |
 
 ### 3. Manual — device matrix
 
@@ -66,6 +69,10 @@ Committed binaries, small but real:
 
 Planned for later milestones: `clip-3s.mp4`, `clip-rotated.mp4`,
 `clip-truncated.mp4`, `scan-2p.pdf`, `signed.pdf`.
+
+Big Light model: `app/src/main/assets/models/Sensifai_Enhancement_TFLite.tflite`
+(199,952 B) with its MIT `LICENSE.txt`; provenance is recorded in
+`docs/references.md` and ADR 0013.
 
 ## Running
 

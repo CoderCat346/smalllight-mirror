@@ -31,19 +31,40 @@ what it did.
 - Only photos run in this build; videos and PDFs remain estimated and the
   dialogs say so.
 
-## v0.4 — Video
+## v0.4 — PDF *(built, awaiting device test — ADR 0012)*
 
-- Media3 engine, resolution/bitrate caps, audio copy, HEVC option.
+- PDFBox-Android engine: page/form image XObjects recompressed to JPEG at the
+  policy quality and long-side cap, full-document rewrite so old images drop.
+- Skip rules: JPEG 2000, JBIG2/CCITT, CMYK/Separation, soft/stencil masks,
+  inline images, tiny image streams.
+- PdfRenderer verification (page count, sampled page renders, ≥10 % shrink),
+  atomic same-path replace, journal, Files-collection reconciliation.
+- PDFs run in the same pass as photos (images first), with the same guards and
+  summary; the preview estimates a conservative 15 % / 30 % reduction.
+- No new language: pure Kotlin + Apache-2.0 PDFBox-Android.
+
+## v0.5 — Big Light *(built, awaiting device test — ADR 0013, 0014)*
+
+- Advanced → Big Light: user picks degraded photos via the system picker; only
+  those files are processed.
+- On-device FEQE enhancement through LiteRT, tiled 512 px with 32 px context,
+  input capped at 4096 px long side, four CPU threads.
+- Output is a new JPEG at quality 95 in `Pictures/Small Light/`; the original
+  is never modified. EXIF copied, orientation baked in.
+- Own `dataSync` service with progress notification, Cancel, thermal/battery
+  pauses, result list with source → copy sizes.
+- 196 KiB MIT model bundled in assets. No INTERNET permission; runtime code
+  downloads rejected; larger models would use the ADR 0014 pinned-download
+  path.
+
+## v0.6 — Video
+
+- Media3 Transformer engine, resolution/bitrate caps, audio copy, HEVC option.
 - Thermal and battery guards extended to long video work (guards already
-  exist for the image run).
+  exist for the image/PDF run).
 - Deep verification sample.
 
-## v0.5 — PDF
-
-- PDFBox image recompression, skip rules, verification.
-- Toggle in Advanced.
-
-## v0.6 — Advanced
+## v0.7 — Advanced rest of
 
 - Exceptions (folders, files), "only these folders", single-file compression.
 - Share-sheet intake (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`).
@@ -51,7 +72,7 @@ what it did.
   export/import.
 - History with per-file before/after and a run report.
 
-## v0.7 — Background
+## v0.8 — Background
 
 - Scheduled runs (charging + idle), WorkManager.
 - "Compress while charging overnight".
@@ -62,7 +83,8 @@ what it did.
 - F-Droid metadata, reproducible build, release signing.
 - Localisation pass, accessibility pass.
 - Store listing text, screenshots, privacy statement.
-- Third-party licence screen generated from the dependency graph.
+- Third-party licence screen generated from the dependency graph (must include
+  PDFBox-Android, BouncyCastle, LiteRT and the Sensifai FEQE model notice).
 
 ## Backlog (not scheduled)
 
@@ -74,3 +96,9 @@ what it did.
 - Shizuku support for users who dislike the All-files permission.
 - Quick Settings tile / home-screen widget: "free space now".
 - Restore-from-backup mode for users who opt into a temporary backup folder.
+- Big Light 4× super-resolution mode for small images (400 KiB FEQE SR model
+  or a larger downloadable model under ADR 0014), and Big Light for video/PDF.
+- Big Light before/after comparison inside the app (currently the result list
+  points at the saved copies).
+- PDF structural clean-up (uncompressed content streams, duplicate resources)
+  on top of image recompression.

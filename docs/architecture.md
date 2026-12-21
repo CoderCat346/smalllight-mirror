@@ -11,8 +11,8 @@
 │ core/          Policy · Planner · Savings estimator · RunGuards│
 │                Markers · Paths · Run rules. Pure Kotlin.        │
 ├──────────────────────────────────────────────────────────────┤
-│ engine/        VideoEngine · ImageEngine · PdfEngine          │
-│                Each: encode(Job) → EncodedFile + verification │
+│ engine/        ImageEngine · PdfEngine · EnhanceEngine         │
+│                Each: encode → EncodedFile + verification      │
 ├──────────────────────────────────────────────────────────────┤
 │ data/          MediaStore bridge · Room journal · DataStore   │
 └──────────────────────────────────────────────────────────────┘
@@ -44,24 +44,38 @@ mtime become skipped instead of being promised again (ADR 0011).
 **Plan.** `Planner` asks `SavingsEstimator` — pure Kotlin, metadata only, no
 encoding — what each candidate would weigh after compression: a monotonic
 rate/quality curve for images, bpp × resolution × fps plus an AAC audio budget
-for video. PDFs are `EstimatePending` until the PDF engine can predict them
-(ADR 0006). Apply the policy guards (≥10 % saving, ≥512 KB, ADR 0003). Produce
+for video. PDFs get a deliberately conservative flat reduction (15 % in Space
+saver, 30 % in Super saver, ADR 0012) because the preview cannot cheaply know
+how much of a document is raster images. Apply the policy guards (≥10 %
+saving, ≥512 KB, ADR 0003). Produce
 an ordered list plus a headline number: "3.8 GB reclaimable". The order puts
 small images first (fast wins, good progress) and videos last (heat); the
 preview list shows the biggest predicted wins first.
 
-**Confirm.** The user sees the number, the mode, how many photos will be
-compressed and what will not be touched. Super mode adds an explicit
-acknowledgement; replacing originals in place is stated plainly. In v0.3 the
-dialog says videos and PDFs are estimated but not changed yet.
+**Confirm.** The user sees the number, the mode, how many photos and PDFs will
+be compressed and what will not be touched. Super mode adds an explicit
+acknowledgement; replacing originals in place is stated plainly. In v0.5 the
+dialog says videos are estimated but not changed yet.
 
 **Execute.** A foreground `dataSync` service owns the run and processes one
-file at a time in planner order (images, smallest first). Per file: journal
+file at a time in planner order (images smallest first, then PDFs). Per file: journal
 `encoding` → mark MediaStore row pending (same path) → encode → fsync → verify
 (full decode, dimensions, ≥10 % smaller) → copy metadata → fsync → atomic
 rename → delete old name when the extension changed → reconcile MediaStore →
 journal `done` → plan the next file. Hooks keep a provider failure from
-aborting the file move (ADR 0011).
+aborting the file move (ADR 0011). PDFs use the same order with PDFBox +
+`PdfRenderer` in the encode/verify slots and keep their name (ADR 0012).
+
+## Big Light
+
+A separate `dataSync` service (`EnhanceService`) runs only over files the user
+picked through the system document picker (ADR 0013). It does not scan, does
+not write to the source and does not use the journal: per file it decodes the
+picked URI, enhances it in 512 px tiles with the bundled FEQE model through
+LiteRT, encodes a quality-95 JPEG and saves it as
+`Pictures/Small Light/<name>-big-light.jpg`. The manager (`EnhanceRunManager`)
+mirrors `CompressionRunManager`; thermal/battery pauses and Cancel work the
+same way.
 
 **Interruption.** Pause/cancel from the notification or the app card. They
 take effect between files: a file that started finishes its atomic replace;
@@ -133,6 +147,10 @@ Every failure gets a code, shown in the report and used for retry policy:
 | `cancelled` | User stopped | no |
 | `thermal_pause` | Device too hot | resume later |
 
+Big Light failures are reported per file in the result card (missing source,
+decode failure, enhancement failure) and never touch the original; there is no
+journal entry for them.
+
 ## Storage model
 
 `FileStore` abstracts the two worlds we might live in:
@@ -142,6 +160,14 @@ Every failure gets a code, shown in the report and used for retry policy:
 - `SafStore` — `DocumentFile` trees, no in-place guarantee, writes to a chosen
   output folder. Not in v1; the interface exists so the UI can explain the
   difference instead of crashing.
+
+## Network and assets
+
+No INTERNET permission, no analytics, no upload (ADR 0014). The Big Light
+model is 196 KiB and bundled. Codec/parser libraries are build-time
+dependencies only. If a future model is large enough to download, it must be
+pinned by SHA-256, user-visible, and the only permission added will be
+`INTERNET`.
 
 ## Settings
 

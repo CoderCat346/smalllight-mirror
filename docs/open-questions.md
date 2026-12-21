@@ -18,6 +18,10 @@ on it when the answer arrives.
 | 10 | Release signing | debug key during development; release keystore generated on request, never committed | release |
 | 11 | `how it works` copy | three plain-language steps, no codec names | UI |
 | 12 | Super-mode confirmation | explicit checkbox + red button, once per run | UI |
+| 13 | Big Light: replace the degraded file or keep it? | keep the original untouched; save an enhanced copy as `Pictures/Small Light/<name>-big-light.jpg` | ADR 0013 |
+| 14 | Big Light scope | photos only in v0.5; video/PDF enhancement not offered | ADR 0013 |
+| 15 | Downloading models/libraries at app start | no runtime code downloads; models under ~5 MB bundled; larger models need the ADR 0014 download path and INTERNET permission | ADR 0014 |
+| 16 | PDF compression: what kinds are handled | raster JPEG/Flate images in page/form resources; inline images, JPEG 2000 and alpha/CMYK images skipped | ADR 0012 |
 
 ## Answered
 
@@ -30,3 +34,6 @@ on it when the answer arrives.
 | Licence | MIT | ADR 0007 |
 | Rust | not in v1 | ADR 0001 |
 | Device testing | wireless adb to the owner's phone | docs/testing.md |
+| PDF engine | PDFBox-Android 2.0.27.0, on-device, no new language | ADR 0012 |
+| Big Light engine | LiteRT + bundled MIT FEQE model, tiled, on-device; original kept | ADR 0013 |
+| Network / downloadable assets | Code never downloaded; tiny models bundled; large models only with pinned hash + user-visible download; no INTERNET permission yet | ADR 0014 |

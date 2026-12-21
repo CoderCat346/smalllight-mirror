@@ -6,36 +6,49 @@ swaps it in place of the original.
 
 Made by [farba](https://farba.codeberg.page).
 
-> **Status:** v0.3 photo compression, built and unit-tested; **awaiting a
-> device run**. With All-files access the app scans images, videos and PDFs,
-> estimates what could shrink, and in the confirm dialog compresses **photos**
-> in place: each output is fully decoded, size-checked (≥10 % smaller),
-> metadata-preserved, fsynced and atomically moved over the original, then
-> MediaStore is updated. A foreground notification shows progress with
-> pause/resume/cancel; thermal and low-battery guards pause the run. Videos
-> and PDFs are still only estimated and the UI says so — they are untouched
-> until the next milestones. Super space saver requires explicit confirmation
-> that quality may visibly drop.
+> **Status:** v0.5 — photo and PDF compression plus Big Light, built and
+> unit-tested; **awaiting a device run**. With All-files access the app scans
+> images, videos and PDFs, estimates what could shrink, and in the confirm
+> dialog compresses **photos and PDFs** in place: each output is verified
+> (photos fully decoded and dimension-checked, PDFs rendered with Android's
+> PdfRenderer, both ≥10 % smaller), metadata-preserved, fsynced and atomically
+> moved over the original, then MediaStore is updated. A foreground
+> notification shows progress with pause/resume/cancel; thermal and
+> low-battery guards pause the run. Videos are still only estimated and the UI
+> says so — they are untouched until the video milestone. Super space saver
+> requires explicit confirmation that quality may visibly drop.
+>
+> **Big Light** (Advanced → Big Light) is the opposite tool: pick photos that
+> were compressed too hard and an on-device FEQE model (196 KiB, bundled, MIT)
+> enhances a copy in `Pictures/Small Light/`. Originals are never changed and
+> nothing is uploaded. See ADR 0013.
 
 ### What a run does
 
-- **Images only, one at a time.** Sources become WebP (`.jpg`/`.png` → `.webp`);
-  PNG uses lossless WebP on Android 11+, lower versions skip it.
+- **Photos and PDFs, one at a time.** Images become WebP (`.jpg`/`.png` →
+  `.webp`; PNG uses lossless WebP on Android 11+, lower versions skip it);
+  PDFs keep their name and only their embedded JPEG/Flate images are
+  downsampled and re-encoded (ADR 0012).
 - **Verified replace, no backup.** The original is replaced only after the
-  output decodes and is at least 10 % smaller; originals are not restorable.
+  output verifies and is at least 10 % smaller; originals are not restorable.
 - **Resumable and safe on crash.** A Room journal and embedded XMP marker stop
   repeat compression; the next start sweeps interrupted temp/target state.
 - **Pause/cancel between files.** Active files always finish atomically.
-- **Nothing leaves the phone.** No network permission; debug key until a
-  release key is requested.
+- **Nothing leaves the phone.** No INTERNET permission; compression codecs
+  and the 196 KiB Big Light model are bundled. Runtime code downloads are
+  rejected; larger models would follow ADR 0014. Debug key until a release key
+  is requested.
 
 ## What it does
 
 - **One big button.** Scan the device, show what can be reclaimed, compress.
 - **Two modes.** *Space saver* targets visually lossless output. *Super space
   saver* trades visible quality for more space and warns first.
-- **Advanced.** Exceptions, folder-only runs, single files, per-type codec and
-  quality settings, scheduling, share-sheet intake, reset to defaults.
+- **Big Light.** Pick degraded photos; rebuilds detail on-device and saves an
+  enhanced copy without touching the original (photos only in v0.5).
+- **Advanced.** Big Light works today; exceptions, folder-only runs, single
+  files, per-type codec and quality settings, scheduling, share-sheet intake
+  and reset to defaults are still interface previews.
 - **Nothing leaves the device.** No network permission in the release build.
 
 ## Documentation
