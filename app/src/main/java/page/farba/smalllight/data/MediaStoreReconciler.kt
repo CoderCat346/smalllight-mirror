@@ -1,0 +1,240 @@
+package page.farba.smalllight.data
+
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import page.farba.smalllight.core.MediaCandidate
+import java.io.File
+
+/**
+ * Keeps MediaStore in step with a file that the engine replaced (ADR 0005).
+ *
+ * Replacing bytes at the same path updates the existing row in place.
+ * Changing the extension (`.jpg` → `.webp`) inserts a new row with the old
+ * row's DATE_TAKEN/DATE_ADDED and deletes the old one, because MediaStore
+ * may key buckets and thumbnails on the row/name. If the provider refuses,
+ * we ask the media scanner to rebuild the row rather than silently leaving a
+ * stale one and report a warning; the file itself is already safe.
+ */
+class MediaStoreReconciler(private val context: Context) {
+
+    data class Result(val updated: Boolean, val warning: String? = null)
+
+    @Suppress("DEPRECATION")
+    fun reconcile(
+        volume: String,
+        candidateId: Long?,
+        sourcePath: String,
+        targetPath: String,
+        outputBytes: Long,
+        width: Int,
+        height: Int,
+        modifiedSeconds: Long,
+    ): Result {
+        val resolver = context.contentResolver
+        val collection = imagesCollection(volume)
+        val old = findOldRow(resolver, collection, candidateId, sourcePath)
+
+        if (targetPath == sourcePath) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.SIZE, outputBytes)
+                put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedSeconds)
+                put(MediaStore.MediaColumns.MIME_TYPE, outputMime)
+                put(MediaStore.MediaColumns.WIDTH, width)
+                put(MediaStore.MediaColumns.HEIGHT, height)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+            }
+            val rowUri = old?.uri ?: ContentUris.withAppendedId(collection, candidateId ?: -1L)
+            val updated = try {
+                if (old != null) resolver.update(rowUri, values, null, null) else 0
+            } catch (_: Exception) {
+                0
+            }
+            if (updated > 0) return Result(updated = true)
+
+            // No row (or update refused): let the scanner create/refresh it.
+            return rebuildRow(resolver, old, targetPath, "MediaStore row was missing; asked the scanner to rebuild it")
+        }
+
+        // Extension changed: insert new row, then remove the old one.
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, File(targetPath).name)
+            put(MediaStore.MediaColumns.MIME_TYPE, outputMime)
+            put(MediaStore.MediaColumns.SIZE, outputBytes)
+            put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedSeconds)
+            put(MediaStore.MediaColumns.WIDTH, width)
+            put(MediaStore.MediaColumns.HEIGHT, height)
+            old?.dateTaken?.let { put(MediaStore.Images.ImageColumns.DATE_TAKEN, it) }
+            put(MediaStore.Images.ImageColumns.DATE_ADDED, old?.dateAdded ?: modifiedSeconds)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                relativePathFor(volume, targetPath)?.let {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, it)
+                }
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            } else {
+                put(MediaStore.MediaColumns.DATA, targetPath)
+            }
+        }
+
+        val inserted = try {
+            resolver.insert(collection, values)
+        } catch (_: Exception) {
+            null
+        }
+        if (inserted != null) {
+            try {
+                old?.uri?.let { resolver.delete(it, null, null) }
+            } catch (_: Exception) {
+                // The new row exists; a stale old row is cosmetic and gets
+                // cleaned by the provider when it sees the missing file.
+            }
+            return Result(updated = true)
+        }
+
+        return rebuildRow(
+            resolver,
+            old,
+            targetPath,
+            "MediaStore refused the new row; asked the scanner to rebuild it",
+        )
+    }
+
+    /**
+     * Mark a row pending while its bytes are being swapped, so the gallery
+     * does not read a half-replaced file. Best effort; failures are reported
+     * through the reconcile result, never thrown at the engine.
+     */
+    fun markPending(volume: String, candidateId: Long?, pending: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || candidateId == null) return
+        try {
+            val uri = ContentUris.withAppendedId(imagesCollection(volume), candidateId)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, if (pending) 1 else 0)
+            }
+            context.contentResolver.update(uri, values, null, null)
+        } catch (_: Exception) {
+            // The file pipeline is still safe; reconciliation will retry.
+        }
+    }
+
+    private fun rebuildRow(
+        resolver: android.content.ContentResolver,
+        old: OldRow?,
+        targetPath: String,
+        warning: String,
+    ): Result {
+        try {
+            old?.uri?.let { resolver.delete(it, null, null) }
+        } catch (_: Exception) {
+            // Best effort.
+        }
+        MediaScannerConnection.scanFile(context, arrayOf(targetPath), arrayOf(outputMime), null)
+        return Result(updated = false, warning = warning)
+    }
+
+    private fun imagesCollection(volume: String): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Images.Media.getContentUri(volume)
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+
+    private data class OldRow(
+        val uri: Uri,
+        val data: String?,
+        val dateTaken: Long?,
+        val dateAdded: Long?,
+    )
+
+    @Suppress("DEPRECATION")
+    private fun findOldRow(
+        resolver: android.content.ContentResolver,
+        collection: Uri,
+        candidateId: Long?,
+        sourcePath: String,
+    ): OldRow? {
+        if (candidateId != null) {
+            val byId = queryRow(resolver, ContentUris.withAppendedId(collection, candidateId))
+            if (byId != null && (byId.data == null || byId.data == sourcePath)) return byId
+        }
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DATA,
+            MediaStore.Images.ImageColumns.DATE_TAKEN,
+            MediaStore.Images.ImageColumns.DATE_ADDED,
+        )
+        return try {
+            resolver.query(
+                collection,
+                projection,
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(sourcePath),
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val id = cursor.getLong(0)
+                OldRow(
+                    uri = ContentUris.withAppendedId(collection, id),
+                    data = cursor.stringOrNull(1),
+                    dateTaken = cursor.longOrNull(2),
+                    dateAdded = cursor.longOrNull(3),
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryRow(resolver: android.content.ContentResolver, uri: Uri): OldRow? {
+        val projection = arrayOf(
+            MediaStore.MediaColumns.DATA,
+            MediaStore.Images.ImageColumns.DATE_TAKEN,
+            MediaStore.Images.ImageColumns.DATE_ADDED,
+        )
+        return try {
+            resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                OldRow(
+                    uri = uri,
+                    data = cursor.stringOrNull(0),
+                    dateTaken = cursor.longOrNull(1),
+                    dateAdded = cursor.longOrNull(2),
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun relativePathFor(volume: String, path: String): String? {
+        val root = if (volume == MediaCandidate.VOLUME_EXTERNAL) {
+            @Suppress("DEPRECATION")
+            Environment.getExternalStorageDirectory().absolutePath
+        } else {
+            "/storage/$volume"
+        }
+        val dir = File(path).parent ?: return null
+        if (dir != root && !dir.startsWith("$root/")) return null
+        val relative = dir.removePrefix(root).trimStart('/')
+        return if (relative.isEmpty()) "" else "$relative/"
+    }
+
+    private companion object {
+        const val outputMime = "image/webp"
+
+        fun Cursor.stringOrNull(index: Int): String? =
+            if (index >= 0 && !isNull(index)) getString(index) else null
+
+        fun Cursor.longOrNull(index: Int): Long? =
+            if (index >= 0 && !isNull(index)) getLong(index) else null
+    }
+}
