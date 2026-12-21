@@ -40,6 +40,7 @@ fun ModeSelector(
     mode: CompressionMode,
     onModeChange: (CompressionMode) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = modifier
@@ -63,7 +64,7 @@ fun ModeSelector(
                     .weight(1f)
                     .clip(RoundedCornerShape(26.dp))
                     .background(background)
-                    .clickable(role = Role.RadioButton) { onModeChange(candidate) }
+                    .clickable(enabled = enabled, role = Role.RadioButton) { onModeChange(candidate) }
                     .padding(vertical = 12.dp, horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {

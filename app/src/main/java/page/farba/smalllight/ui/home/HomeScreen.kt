@@ -1,5 +1,8 @@
 package page.farba.smalllight.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -54,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,8 +72,11 @@ import page.farba.smalllight.core.CompressionMode
 import page.farba.smalllight.core.Decision
 import page.farba.smalllight.core.MediaKind
 import page.farba.smalllight.core.Plan
+import page.farba.smalllight.core.RunGuards
 import page.farba.smalllight.core.SizeFormat
 import page.farba.smalllight.data.StorageAccess
+import page.farba.smalllight.service.RunProgress
+import page.farba.smalllight.service.RunState
 import page.farba.smalllight.ui.Screen
 import page.farba.smalllight.ui.components.AppBar
 import page.farba.smalllight.ui.components.ModeSelector
@@ -92,12 +99,16 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mode by viewModel.mode.collectAsStateWithLifecycle()
+    val runState by viewModel.runState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    val runBusy = runState is RunState.Starting || runState is RunState.Running
 
     var menuOpen by remember { mutableStateOf(false) }
     var pendingSuper by remember { mutableStateOf(false) }
     var showPermissionExplainer by remember { mutableStateOf(false) }
     var showPlanPreview by remember { mutableStateOf(false) }
+    var pendingNotificationMode by remember { mutableStateOf<CompressionMode?>(null) }
 
     val settingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -106,6 +117,30 @@ fun HomeScreen(
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { viewModel.onResume() }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        val pending = pendingNotificationMode
+        pendingNotificationMode = null
+        if (pending != null) viewModel.startCompression(pending)
+    }
+
+    val startConfirmed: (CompressionMode) -> Unit = { selected ->
+        showPlanPreview = false
+        val needsNotificationPermission =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+        if (needsNotificationPermission) {
+            pendingNotificationMode = selected
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startCompression(selected)
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onResume()
@@ -172,7 +207,7 @@ fun HomeScreen(
                 } else {
                     R.string.cta_free_up
                 },
-                enabled = uiState !is HomeUiState.Scanning,
+                enabled = !runBusy && uiState !is HomeUiState.Scanning,
                 onClick = {
                     when (uiState) {
                         is HomeUiState.Ready -> showPlanPreview = true
@@ -187,7 +222,9 @@ fun HomeScreen(
 
             ModeSelector(
                 mode = mode,
+                enabled = !runBusy,
                 onModeChange = { selected ->
+                    if (runBusy) return@ModeSelector
                     if (selected == CompressionMode.SuperSaver && mode != CompressionMode.SuperSaver) {
                         pendingSuper = true
                     } else {
@@ -208,8 +245,12 @@ fun HomeScreen(
 
         StateCard(
             uiState = uiState,
+            runState = runState,
             mode = mode,
             onRescan = { viewModel.refresh() },
+            onPause = viewModel::pauseRun,
+            onResume = viewModel::resumeRun,
+            onCancel = viewModel::cancelRun,
         )
         Spacer(Modifier.height(12.dp))
         TypeChips()
@@ -277,11 +318,20 @@ fun HomeScreen(
     }
 
     val ready = uiState
-    if (showPlanPreview && ready is HomeUiState.Ready) {
+    if (showPlanPreview && ready is HomeUiState.Ready && !runBusy) {
         PlanPreviewDialog(
             plan = ready.plan,
             mode = mode,
             onDismiss = { showPlanPreview = false },
+            onConfirm = startConfirmed,
+        )
+    }
+
+    val finished = runState
+    if (finished is RunState.Finished) {
+        RunSummaryDialog(
+            state = finished,
+            onDismiss = viewModel::dismissSummary,
         )
     }
 }
@@ -356,8 +406,12 @@ private fun BigCta(
 @Composable
 private fun StateCard(
     uiState: HomeUiState,
+    runState: RunState,
     mode: CompressionMode,
     onRescan: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -366,54 +420,201 @@ private fun StateCard(
             .background(Surface)
             .padding(horizontal = 20.dp, vertical = 18.dp),
     ) {
-        when (uiState) {
-            is HomeUiState.NeedsPermission -> StateText(
-                title = stringResource(R.string.state_perm_title),
-                body = stringResource(
-                    if (StorageAccess.state(androidx.compose.ui.platform.LocalContext.current) ==
-                        StorageAccess.State.NeedsLegacyPermissions
-                    ) {
-                        R.string.state_perm_legacy
-                    } else {
-                        R.string.state_perm_body
-                    },
-                ),
-                caption = stringResource(R.string.state_perm_caption),
+        when (runState) {
+            is RunState.Starting -> StartingContent(onCancel = onCancel)
+            is RunState.Running -> RunProgressContent(
+                progress = runState.progress,
+                onPause = onPause,
+                onResume = onResume,
+                onCancel = onCancel,
             )
 
-            is HomeUiState.Scanning -> {
-                Text(
-                    text = stringResource(R.string.state_scanning_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Paper,
+            else -> when (uiState) {
+                is HomeUiState.NeedsPermission -> StateText(
+                    title = stringResource(R.string.state_perm_title),
+                    body = stringResource(
+                        if (StorageAccess.state(androidx.compose.ui.platform.LocalContext.current) ==
+                            StorageAccess.State.NeedsLegacyPermissions
+                        ) {
+                            R.string.state_perm_legacy
+                        } else {
+                            R.string.state_perm_body
+                        },
+                    ),
+                    caption = stringResource(R.string.state_perm_caption),
                 )
-                Spacer(Modifier.height(12.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = Amber,
-                    trackColor = SurfaceRaised,
+
+                is HomeUiState.Scanning -> {
+                    Text(
+                        text = stringResource(R.string.state_scanning_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Paper,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = Amber,
+                        trackColor = SurfaceRaised,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.state_scanning_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PaperMuted,
+                    )
+                }
+
+                is HomeUiState.Failed -> StateText(
+                    title = stringResource(R.string.state_failed_title),
+                    body = uiState.message,
+                    caption = stringResource(R.string.state_failed_caption),
                 )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = stringResource(R.string.state_scanning_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PaperMuted,
+
+                is HomeUiState.Ready -> ReadySummary(
+                    plan = uiState.plan,
+                    mode = mode,
+                    onRescan = onRescan,
                 )
             }
+        }
+    }
+}
 
-            is HomeUiState.Failed -> StateText(
-                title = stringResource(R.string.state_failed_title),
-                body = uiState.message,
-                caption = stringResource(R.string.state_failed_caption),
-            )
+@Composable
+private fun StartingContent(onCancel: () -> Unit) {
+    Text(
+        text = stringResource(R.string.state_starting_title),
+        style = MaterialTheme.typography.titleMedium,
+        color = Paper,
+    )
+    Spacer(Modifier.height(12.dp))
+    LinearProgressIndicator(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp)),
+        color = Amber,
+        trackColor = SurfaceRaised,
+    )
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = stringResource(R.string.state_starting_body),
+        style = MaterialTheme.typography.bodySmall,
+        color = PaperMuted,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        TextButton(onClick = onCancel) {
+            Text(stringResource(R.string.action_cancel), color = Danger)
+        }
+    }
+}
 
-            is HomeUiState.Ready -> ReadySummary(
-                plan = uiState.plan,
-                mode = mode,
-                onRescan = onRescan,
-            )
+@Composable
+private fun RunProgressContent(
+    progress: RunProgress,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val paused = progress.paused
+    val title = when (paused) {
+        RunGuards.PauseReason.Thermal -> stringResource(R.string.state_running_paused_thermal)
+        RunGuards.PauseReason.LowBattery -> stringResource(R.string.state_running_paused_battery)
+        RunGuards.PauseReason.User -> stringResource(R.string.state_running_paused_user)
+        null -> stringResource(R.string.state_running_title)
+    }
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = Paper,
+    )
+    Spacer(Modifier.height(12.dp))
+    if (progress.total > 0) {
+        val fraction = (progress.processed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp)),
+            color = Amber,
+            trackColor = SurfaceRaised,
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp)),
+            color = Amber,
+            trackColor = SurfaceRaised,
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    val statusLine = when (paused) {
+        RunGuards.PauseReason.Thermal -> stringResource(R.string.state_running_paused_thermal_body)
+        RunGuards.PauseReason.LowBattery -> stringResource(R.string.state_running_paused_battery_body)
+        else -> stringResource(
+            R.string.state_running_progress,
+            progress.processed,
+            progress.total,
+            SizeFormat.format(progress.bytesSaved),
+        )
+    }
+    Text(
+        text = statusLine,
+        style = MaterialTheme.typography.bodySmall,
+        color = PaperMuted,
+    )
+    val current = progress.currentName
+    if (current != null && paused == null) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = current,
+            style = MaterialTheme.typography.bodySmall,
+            color = Paper,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (progress.processed > 0) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(
+                R.string.state_running_counts,
+                progress.compressed,
+                progress.skipped,
+                progress.failed,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = PaperMuted,
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = stringResource(R.string.state_running_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = PaperMuted,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        when (paused) {
+            null -> TextButton(onClick = onPause) {
+                Text(stringResource(R.string.action_pause), color = Amber)
+            }
+
+            RunGuards.PauseReason.User -> TextButton(onClick = onResume) {
+                Text(stringResource(R.string.action_resume), color = Amber)
+            }
+
+            else -> Unit
+        }
+        TextButton(onClick = onCancel) {
+            Text(stringResource(R.string.action_cancel), color = Danger)
         }
     }
 }
@@ -597,8 +798,10 @@ private fun PlanPreviewDialog(
     plan: Plan,
     mode: CompressionMode,
     onDismiss: () -> Unit,
+    onConfirm: (CompressionMode) -> Unit,
 ) {
     val top = plan.topSavings(6)
+    val photos = plan.eligibleCountOf(MediaKind.Image)
     val pendingPdfs = plan.pendingCountOf(MediaKind.Pdf)
     val modeName = stringResource(mode.labelRes())
 
@@ -660,6 +863,14 @@ private fun PlanPreviewDialog(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
+                    if (photos == 0) {
+                        Text(
+                            text = stringResource(R.string.plan_dialog_none_now),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Paper,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                 } else {
                     Text(
                         text = stringResource(R.string.plan_dialog_empty, modeName),
@@ -684,6 +895,122 @@ private fun PlanPreviewDialog(
 
                 Text(
                     text = stringResource(R.string.plan_dialog_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PaperMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.plan_dialog_idle_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PaperMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.plan_dialog_replace_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Danger,
+                )
+            }
+        },
+        confirmButton = {
+            if (photos > 0) {
+                TextButton(onClick = { onConfirm(mode) }) {
+                    Text(
+                        text = if (photos == 1) {
+                            stringResource(R.string.plan_dialog_confirm_one)
+                        } else {
+                            stringResource(R.string.plan_dialog_confirm_photos, photos)
+                        },
+                        color = Amber,
+                    )
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.close), color = Amber)
+                }
+            }
+        },
+        dismissButton = {
+            if (photos > 0) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel), color = PaperMuted)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun RunSummaryDialog(
+    state: RunState.Finished,
+    onDismiss: () -> Unit,
+) {
+    val title = when {
+        state.errorMessage != null -> stringResource(R.string.summary_stopped_title)
+        state.cancelled -> stringResource(R.string.summary_cancelled_title)
+        else -> stringResource(R.string.summary_done_title)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceRaised,
+        title = { Text(title) },
+        text = {
+            Column {
+                val error = state.errorMessage
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Paper,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (state.compressed > 0) {
+                    val amount = SizeFormat.format(state.bytesSaved)
+                    Text(
+                        text = if (state.compressed == 1) {
+                            stringResource(R.string.summary_saved_one, amount)
+                        } else {
+                            stringResource(R.string.summary_saved, amount, state.compressed)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Paper,
+                    )
+                } else if (error == null) {
+                    Text(
+                        text = stringResource(R.string.summary_saved_none),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Paper,
+                    )
+                }
+                if (state.skipped > 0 || state.failed > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.summary_skipped_failed,
+                            state.skipped,
+                            state.failed,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PaperMuted,
+                    )
+                }
+                if (state.warnings > 0 && state.lastWarning != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.summary_warning,
+                            state.warnings,
+                            state.lastWarning,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PaperMuted,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.summary_only_photos),
                     style = MaterialTheme.typography.bodySmall,
                     color = PaperMuted,
                 )

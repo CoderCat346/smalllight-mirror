@@ -23,8 +23,12 @@ import page.farba.smalllight.core.MediaCandidate
 import page.farba.smalllight.core.Plan
 import page.farba.smalllight.core.Planner
 import page.farba.smalllight.core.Policy
+import page.farba.smalllight.data.JournalRepository
 import page.farba.smalllight.data.MediaStoreScanner
 import page.farba.smalllight.data.StorageAccess
+import page.farba.smalllight.service.CompressionRunManager
+import page.farba.smalllight.service.CompressionService
+import page.farba.smalllight.service.RunState
 
 sealed interface HomeUiState {
     data object NeedsPermission : HomeUiState
@@ -37,19 +41,24 @@ sealed interface HomeUiState {
  * Owns the read-only scan: permission state, MediaStore snapshot, the current
  * plan, and a content observer that re-plans quietly when the library changes.
  *
- * Nothing here writes to a file. The engine milestone will sit behind the same
- * state machine.
+ * The plan is filtered through the journal's fast path so files already
+ * handled under the current policy are not promised again (ADR 0003, 0011).
+ * The run itself lives in [CompressionService]; this exposes its state and
+ * control requests to Compose.
  */
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val planner = Planner()
     private val scanner = MediaStoreScanner(application)
+    private val journal = JournalRepository(application)
 
     private val _mode = MutableStateFlow(CompressionMode.SpaceSaver)
     val mode: StateFlow<CompressionMode> = _mode.asStateFlow()
 
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.NeedsPermission)
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    val runState: StateFlow<RunState> = CompressionRunManager.state
 
     private var candidates: List<MediaCandidate> = emptyList()
     private var snapshot: LibrarySnapshot? = null
@@ -85,6 +94,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 // explicit scan path still reports permission problems.
             }
         }
+
+        // When a run finishes, rescan so the plan reflects the new sizes and
+        // the journal marks the fresh WebP outputs as done.
+        viewModelScope.launch {
+            var wasFinished = false
+            CompressionRunManager.state.collect { state ->
+                val finished = state is RunState.Finished
+                if (finished && !wasFinished) refresh()
+                wasFinished = finished
+            }
+        }
     }
 
     /** Called when Home resumes, including when returning from the Settings screen. */
@@ -115,9 +135,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val result = scanner.scan()
                 val policy = policyFor(_mode.value)
-                val plan = withContext(Dispatchers.Default) {
-                    planner.plan(result.candidates, policy)
-                }
+                val plan = buildPlan(result.candidates, policy)
                 candidates = result.candidates
                 snapshot = result.snapshot
                 dirty = false
@@ -144,12 +162,42 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         planJob?.cancel()
         planJob = viewModelScope.launch {
             val policy = policyFor(_mode.value)
-            val plan = withContext(Dispatchers.Default) {
-                planner.plan(currentCandidates, policy)
-            }
+            val plan = buildPlan(currentCandidates, policy)
             if (_uiState.value is HomeUiState.Ready) {
                 _uiState.value = HomeUiState.Ready(plan)
             }
+        }
+    }
+
+    fun startCompression(mode: CompressionMode) {
+        if (!CompressionRunManager.markStarting(mode)) return
+        try {
+            CompressionService.start(getApplication(), mode)
+        } catch (e: Exception) {
+            CompressionRunManager.startFailed(e.message)
+        }
+    }
+
+    fun pauseRun() {
+        CompressionRunManager.requestPause()
+    }
+
+    fun resumeRun() {
+        CompressionRunManager.requestResume()
+    }
+
+    fun cancelRun() {
+        CompressionRunManager.requestCancel()
+    }
+
+    fun dismissSummary() {
+        CompressionRunManager.dismissFinished()
+    }
+
+    private suspend fun buildPlan(candidates: List<MediaCandidate>, policy: Policy): Plan {
+        val handled = journal.handledPaths(policy, candidates)
+        return withContext(Dispatchers.Default) {
+            planner.plan(candidates, policy, handledPaths = handled)
         }
     }
 
@@ -177,9 +225,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             val policy = policyFor(_mode.value)
-            val plan = withContext(Dispatchers.Default) {
-                planner.plan(result.candidates, policy)
-            }
+            val plan = buildPlan(result.candidates, policy)
             candidates = result.candidates
             snapshot = result.snapshot
             dirty = false
