@@ -28,13 +28,7 @@ import page.farba.smalllight.MainActivity
 import page.farba.smalllight.R
 import page.farba.smalllight.core.CompressionMode
 import page.farba.smalllight.core.Decision
-import page.farba.smalllight.core.DuplicateFinder
-import page.farba.smalllight.core.DuplicateGroup
-import page.farba.smalllight.core.DuplicateGroupReport
-import page.farba.smalllight.core.DuplicateMap
-import page.farba.smalllight.core.DuplicateMapEntry
 import page.farba.smalllight.core.ErrorCode
-import page.farba.smalllight.core.FileFingerprint
 import page.farba.smalllight.core.FileOutcomeReport
 import page.farba.smalllight.core.MediaCandidate
 import page.farba.smalllight.core.MediaKind
@@ -47,7 +41,6 @@ import page.farba.smalllight.core.SizeFormat
 import page.farba.smalllight.data.DiagnosticsRecorder
 import page.farba.smalllight.data.DiagnosticsReporter
 import page.farba.smalllight.data.JournalRepository
-import page.farba.smalllight.data.LocalFiles
 import page.farba.smalllight.data.MediaStoreReconciler
 import page.farba.smalllight.data.MediaStoreScanner
 import page.farba.smalllight.data.StorageAccess
@@ -225,7 +218,48 @@ class CompressionService : Service() {
         // deleted copies never become compression work.
         var removedPaths = emptySet<String>()
         if (c.options.removeDuplicates) {
-            removedPaths = runDuplicatePass(c, scan.candidates, journal, reconciler)
+            val runner = DuplicatePassRunner(
+                options = c.options,
+                journal = journal,
+                reconciler = reconciler,
+                isCancelled = { CompressionRunManager.isCancelRequested },
+                waitWhilePaused = { waitWhilePaused(c) },
+                observer = object : DuplicatePassRunner.Observer {
+                    override fun onTotal(total: Int) {
+                        c.total = total
+                        publish(c)
+                    }
+
+                    override fun onCurrentName(name: String) {
+                        c.currentName = name
+                    }
+
+                    override fun onProcessed() {
+                        c.processed++
+                        publish(c)
+                    }
+
+                    override fun onWarning(message: String) {
+                        c.warnings++
+                        c.lastWarning = message
+                    }
+
+                    override fun onMapPath(path: String) {
+                        c.duplicateMapPath = path
+                    }
+
+                    override fun onDuplicateRemoved(duplicate: MediaCandidate) {
+                        c.duplicatesRemoved++
+                        c.duplicateBytesFreed += duplicate.sizeBytes
+                    }
+
+                    override fun onCancelled() {
+                        c.cancelled = true
+                    }
+                },
+                diagnosticsId = c.diagnosticsId,
+            )
+            removedPaths = runner.run(scan.candidates).removedPaths
             if (c.cancelled) return null
         }
 
@@ -530,323 +564,6 @@ class CompressionService : Service() {
             c.processed++
             publish(c)
         }
-        return null
-    }
-
-    /**
-     * Removes verified duplicate copies before compression and optionally
-     * maintains the `.txt` map under `Documents/Small Light/` (ADR 0015).
-     * Deletion is refused when a requested map cannot be written; each copy is
-     * re-verified (size, mtime, full SHA-256) immediately before removal.
-     */
-    private suspend fun runDuplicatePass(
-        c: RunCounters,
-        candidates: List<MediaCandidate>,
-        journal: JournalRepository,
-        reconciler: MediaStoreReconciler,
-    ): Set<String> {
-        DiagnosticsRecorder.addEvent(
-            c.diagnosticsId,
-            "duplicates_scan_started",
-            "candidates=${candidates.size}",
-        )
-        val scan = withContext(Dispatchers.IO) {
-            DuplicateFinder().find(
-                candidates,
-                isCancelled = { CompressionRunManager.isCancelRequested },
-            )
-        }
-        if (scan.cancelled) {
-            c.cancelled = true
-            DiagnosticsRecorder.addEvent(c.diagnosticsId, "duplicates_cancelled", null)
-            return emptySet()
-        }
-        DiagnosticsRecorder.addEvent(
-            c.diagnosticsId,
-            "duplicates_found",
-            "groups=${scan.groups.size} copies=${scan.copies} bytes=${scan.bytes}",
-        )
-        for (group in scan.groups) {
-            DiagnosticsRecorder.recordDuplicateGroup(
-                c.diagnosticsId,
-                DuplicateGroupReport(
-                    hash = group.hash,
-                    sizeBytes = group.sizeBytes,
-                    keptPath = group.kept.path,
-                    duplicatePaths = group.duplicates.map { it.path },
-                ),
-            )
-        }
-        if (scan.groups.isEmpty()) return emptySet()
-        c.total = scan.copies
-        publish(c)
-
-        var mapFile: File? = null
-        var mapWritable = true
-        val mapEntries = ArrayList<DuplicateMapEntry>()
-        if (c.options.writeDuplicateMap) {
-            val target = File(
-                LocalFiles.documentsRoot(),
-                DuplicateMap.fileName(LocalFiles.timestamp()),
-            )
-            try {
-                LocalFiles.writeTextAtomic(
-                    target,
-                    DuplicateMap.render(emptyList(), LocalFiles.isoNow()),
-                )
-                mapFile = target
-                c.duplicateMapPath = target.absolutePath
-                DiagnosticsRecorder.setDuplicateMapPath(c.diagnosticsId, target.absolutePath)
-                DiagnosticsRecorder.addEvent(
-                    c.diagnosticsId,
-                    "duplicate_map_created",
-                    target.absolutePath,
-                )
-            } catch (e: Exception) {
-                mapWritable = false
-                c.warnings++
-                c.lastWarning = "Could not write the duplicate map; duplicates were not removed"
-                DiagnosticsRecorder.recordRunException(c.diagnosticsId, "duplicate_map_preflight", e)
-                DiagnosticsRecorder.addEvent(
-                    c.diagnosticsId,
-                    "duplicate_map_failed",
-                    e.message ?: "Could not create duplicate map",
-                )
-                return emptySet()
-            }
-        }
-
-        val removed = LinkedHashSet<String>()
-        var stop = false
-        for (group in scan.groups) {
-            if (stop) break
-            if (CompressionRunManager.isCancelRequested) {
-                c.cancelled = true
-                break
-            }
-            if (!waitWhilePaused(c)) {
-                c.cancelled = true
-                break
-            }
-            val kept = File(group.kept.path)
-            val keptMatches = kept.isFile && kept.length() == group.sizeBytes && try {
-                FileFingerprint.computeFull(kept) == group.hash
-            } catch (_: Exception) {
-                false
-            }
-            if (!keptMatches) {
-                c.warnings++
-                c.lastWarning = "Kept duplicate copy changed; skipped its duplicate group"
-                DiagnosticsRecorder.addEvent(
-                    c.diagnosticsId,
-                    "duplicate_group_skipped",
-                    "kept copy missing or changed: ${group.kept.path}",
-                )
-                c.processed += group.duplicates.size
-                publish(c)
-                continue
-            }
-
-            // Write the group's planned removals *before* deleting anything, so
-            // a crash mid-group still leaves a map that names every path that
-            // may have gone. The map is rewritten with the actual result after.
-            if (mapFile != null) {
-                val pending = mapEntries + DuplicateMapEntry(
-                    keptPath = group.kept.path,
-                    removedPaths = group.duplicates.map { it.path },
-                    sizeBytes = group.sizeBytes,
-                    hash = group.hash,
-                )
-                try {
-                    LocalFiles.writeTextAtomic(
-                        mapFile,
-                        DuplicateMap.render(pending, LocalFiles.isoNow()),
-                    )
-                } catch (e: Exception) {
-                    c.warnings++
-                    c.lastWarning = "Could not update the duplicate map; stopped removing duplicates"
-                    DiagnosticsRecorder.recordRunException(
-                        c.diagnosticsId,
-                        "duplicate_map_update",
-                        e,
-                    )
-                    DiagnosticsRecorder.addEvent(
-                        c.diagnosticsId,
-                        "duplicate_map_failed",
-                        e.message ?: "Could not update duplicate map",
-                    )
-                    stop = true
-                    break
-                }
-            }
-
-            val removedInGroup = ArrayList<String>()
-            for (duplicate in group.duplicates) {
-                if (CompressionRunManager.isCancelRequested) {
-                    c.cancelled = true
-                    stop = true
-                    break
-                }
-                if (!waitWhilePaused(c)) {
-                    c.cancelled = true
-                    stop = true
-                    break
-                }
-                c.currentName = duplicate.displayName
-                val duplicateFile = File(duplicate.path)
-                val verification = verifyDuplicate(duplicateFile, duplicate, group)
-                if (verification != null) {
-                    c.warnings++
-                    c.lastWarning = verification
-                    DiagnosticsRecorder.recordFile(
-                        c.diagnosticsId,
-                        FileOutcomeReport(
-                            path = duplicate.path,
-                            displayName = duplicate.displayName,
-                            kind = duplicate.kind.name,
-                            outcome = "duplicate_skipped",
-                            sourceBytes = duplicate.sizeBytes,
-                            errorCode = ErrorCode.SourceChanged.wire,
-                            errorMessage = verification,
-                        ),
-                    )
-                    DiagnosticsRecorder.addEvent(
-                        c.diagnosticsId,
-                        "duplicate_skipped",
-                        "${duplicate.path}: $verification",
-                    )
-                    c.processed++
-                    publish(c)
-                    continue
-                }
-
-                val deleted = reconciler.deleteDuplicate(duplicate)
-                if (deleted.deleted) {
-                    journal.removePath(duplicate.volume, duplicate.path)
-                    removed += duplicate.path
-                    removedInGroup += duplicate.path
-                    c.duplicatesRemoved++
-                    c.duplicateBytesFreed += duplicate.sizeBytes
-                    if (deleted.warning != null) {
-                        c.warnings++
-                        c.lastWarning = deleted.warning
-                    }
-                    DiagnosticsRecorder.recordFile(
-                        c.diagnosticsId,
-                        FileOutcomeReport(
-                            path = duplicate.path,
-                            displayName = duplicate.displayName,
-                            kind = duplicate.kind.name,
-                            outcome = "duplicate_removed",
-                            sourceBytes = duplicate.sizeBytes,
-                            outputBytes = 0L,
-                            mediaStoreWarning = deleted.warning,
-                        ),
-                    )
-                    DiagnosticsRecorder.addEvent(
-                        c.diagnosticsId,
-                        "duplicate_removed",
-                        duplicate.path,
-                    )
-                } else {
-                    c.warnings++
-                    c.lastWarning = deleted.warning ?: "Could not remove duplicate copy"
-                    DiagnosticsRecorder.recordFile(
-                        c.diagnosticsId,
-                        FileOutcomeReport(
-                            path = duplicate.path,
-                            displayName = duplicate.displayName,
-                            kind = duplicate.kind.name,
-                            outcome = "duplicate_failed",
-                            sourceBytes = duplicate.sizeBytes,
-                            errorMessage = deleted.warning ?: "Could not remove duplicate copy",
-                        ),
-                    )
-                    DiagnosticsRecorder.addEvent(
-                        c.diagnosticsId,
-                        "duplicate_failed",
-                        duplicate.path,
-                    )
-                }
-                c.processed++
-                publish(c)
-            }
-
-            if (mapFile != null && mapWritable) {
-                if (removedInGroup.isNotEmpty()) {
-                    mapEntries += DuplicateMapEntry(
-                        keptPath = group.kept.path,
-                        removedPaths = removedInGroup,
-                        sizeBytes = group.sizeBytes,
-                        hash = group.hash,
-                    )
-                }
-                try {
-                    // Also rewrites the group's pending entry when nothing was
-                    // removed, so the map never claims a surviving file is gone.
-                    LocalFiles.writeTextAtomic(
-                        mapFile,
-                        DuplicateMap.render(mapEntries, LocalFiles.isoNow()),
-                    )
-                    DiagnosticsRecorder.addEvent(
-                        c.diagnosticsId,
-                        "duplicate_map_updated",
-                        "removedInGroup=${removedInGroup.size} " +
-                            "totalRemoved=${mapEntries.sumOf { it.removedPaths.size }}",
-                    )
-                } catch (e: Exception) {
-                    mapWritable = false
-                    c.warnings++
-                    c.lastWarning = "Could not update the duplicate map; stopped removing duplicates"
-                    DiagnosticsRecorder.recordRunException(
-                        c.diagnosticsId,
-                        "duplicate_map_update",
-                        e,
-                    )
-                    DiagnosticsRecorder.addEvent(
-                        c.diagnosticsId,
-                        "duplicate_map_failed",
-                        e.message ?: "Could not update duplicate map",
-                    )
-                    stop = true
-                }
-            }
-        }
-        if (mapFile != null && mapWritable && mapEntries.isNotEmpty()) {
-            try {
-                LocalFiles.writeTextAtomic(
-                    mapFile,
-                    DuplicateMap.render(mapEntries, LocalFiles.isoNow()),
-                )
-            } catch (_: Exception) {
-                // The last failed attempt already warned; keep what was written.
-            }
-        }
-        return removed
-    }
-
-    private fun verifyDuplicate(
-        file: File,
-        candidate: MediaCandidate,
-        group: DuplicateGroup,
-    ): String? {
-        if (!file.isFile) return "Duplicate is no longer there"
-        val actualSize = file.length()
-        if (actualSize != candidate.sizeBytes || actualSize != group.sizeBytes) {
-            return "Duplicate size changed after the scan"
-        }
-        val actualMtime = file.lastModified() / 1000L
-        if (candidate.dateModifiedSeconds > 0L && actualMtime > 0L &&
-            kotlin.math.abs(actualMtime - candidate.dateModifiedSeconds) > MTIME_TOLERANCE_SECONDS
-        ) {
-            return "Duplicate modified time changed after the scan"
-        }
-        val hash = try {
-            FileFingerprint.computeFull(file)
-        } catch (_: Exception) {
-            return "Duplicate could not be re-read"
-        }
-        if (hash != group.hash) return "Duplicate bytes changed after the scan"
         return null
     }
 
