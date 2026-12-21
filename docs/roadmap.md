@@ -20,17 +20,22 @@ what it did.
 - Fingerprint cache moved to v0.3 with the journal — hashing only pays off
   against persistent identity (ADR 0003, 0010).
 
-## v0.3 — Images
+## v0.3 — Images *(built, awaiting device test)*
 
-- Image engine (space saver), verification, atomic replace, journal.
-- Metadata preservation, MediaStore reconciliation.
-- Progress notification, pause/cancel, crash resume.
-- First end-to-end "freed X" result.
+- WebP image engine for both modes, verification, atomic replace, Room
+  journal with crash sweep (ADR 0011).
+- Metadata preservation (EXIF/XMP, orientation baked in), MediaStore
+  reconciliation including extension change to `.webp`.
+- Foreground `dataSync` service with progress notification, pause/resume/
+  cancel, thermal/battery pauses, run summary.
+- Only photos run in this build; videos and PDFs remain estimated and the
+  dialogs say so.
 
 ## v0.4 — Video
 
 - Media3 engine, resolution/bitrate caps, audio copy, HEVC option.
-- Thermal and battery guards.
+- Thermal and battery guards extended to long video work (guards already
+  exist for the image run).
 - Deep verification sample.
 
 ## v0.5 — PDF

@@ -3,6 +3,10 @@
 The app's failure mode is data loss, so tests are weighted towards *not
 destroying things* rather than towards coverage percentages.
 
+Current state: 86 JVM unit tests pass (`./gradlew :app:testDebugUnitTest`).
+Instrumented tests compile (`:app:assembleDebugAndroidTest`) but have not run
+yet because no device is connected (`./gradlew connectedDebugAndroidTest`).
+
 ## Layers
 
 ### 1. JVM unit tests — `tests/unit/`
@@ -12,29 +16,36 @@ Pure Kotlin, no device, fast enough to run on every save.
 | Target | What must be proven |
 | --- | --- |
 | `SizeFormatTest` | Byte formatting stays human-readable across KB/MB/GB boundaries |
-| `PolicyTest` | Mode presets produce the documented targets; capability flags follow the Android version; HEVC efficiency factor applies |
+| `PolicyTest` | Mode presets produce the documented targets; capability flags follow the Android version; HEVC efficiency factor applies; `policyId` changes with every output-affecting knob |
 | `SavingsEstimatorTest` | Estimates are monotonic in quality and pixels; super saver predicts smaller than space saver; skip rules (too small, already efficient, unsupported, unknown metadata) hold; video target sizes stay even and never upscale |
-| `PlannerTest` | Partitioning into eligible/pending/skipped, totals and savings, execution order (images → PDFs → videos, smallest first), top-savings preview, excluded prefixes |
+| `PlannerTest` | Partitioning into eligible/pending/skipped, totals and savings, execution order (images → PDFs → videos, smallest first), top-savings preview, excluded prefixes, already-handled paths become skipped |
+| `ImageTargetsTest` | Size caps and quality per mode, orientation preserved, no upscaling, PNG lossless only on API 30+, HEIC/AVIF capability flags, output names change to `.webp` |
+| `PathPolicyTest` | `Android/data`, `Android/obb` and `.smalllight.tmp` excluded; temp path in the same directory; `.jpg`/`.png` → `.webp`, `-1`/`-2` collision suffixes, `.webp` source stays itself |
+| `FileFingerprintTest` | Size + first/last MiB hash is stable, distinguishes content, handles small files |
+| `CompressionMarkerTest` | Encode/parse round-trip, tolerant of corrupt/foreign markers, policy match is exact, XMP packet extraction |
+| `RunGuardsTest` | SEVERE pauses, resume only at LIGHT; low battery pauses only when not charging, threshold 15 %; thermal wins over user pause; unknown status never blocks |
 | `LibrarySnapshotTest` | Sorting by (volume, id), O(n) diff for unchanged/changed/added/removed rows, same row id on two volumes stays distinct |
 | `ArchitectureTest` | `core/` contains no `android.*` or `androidx.*` imports |
-| `JournalTest` *(v0.3)* | State machine transitions; resume after crash; no double-processing; failure codes |
-| `MarkerTest` *(v0.3)* | Encode/parse round-trip for every marker format; unknown/corrupt markers are ignored, never trusted |
-| `PathPolicyTest` *(v0.3)* | Never touch Android/data, obb, `.nomedia` trees, app-private dirs, the app's own files |
 | `SettingsTest` *(v0.6)* | Defaults, reset, export/import round-trip, unknown keys tolerated |
+
+Room journal persistence is not unit-tested on the JVM because Room needs an
+Android SQLite provider; journal behaviour is covered by the instrumented
+tests below (planned `JournalTest`, ADR 0011).
 
 ### 2. Instrumented tests — `tests/androidTest/`
 
 Run on a device (or emulator) because codecs and MediaStore do not exist on the
 JVM.
 
-| Target | What must be proven |
-| --- | --- |
-| `ImageEngineTest` | JPEG/PNG/WebP fixtures re-encode, decode, and stay above the PSNR floor |
-| `VideoEngineTest` | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
-| `PdfEngineTest` | Scanned PDF shrinks, page count stable, text still extractable |
-| `ReplacePipelineTest` | Temp file is atomic; failure leaves the original byte-identical (compare hash); metadata preserved |
-| `MediaStoreTest` | Row updated, not duplicated; `DATE_TAKEN` survives; thumbnail regenerates |
-| `InterruptionTest` | Process kill mid-encode (debug hook) leaves no `.tmp` and no damage |
+| Target | Status | What must be proven |
+| --- | --- | --- |
+| `ImageEngineTest` | written, compiles, **not run on device yet** | Portrait JPEG rotates by EXIF and is replaced by a smaller `.webp`; space saver keeps 2400 px, super saver caps at 1600 px; PNG becomes lossless WebP with identical sampled pixels; metadata (dates, make, GPS, marker) survives; re-running on a marked output is skipped as `already_compressed` |
+| `ReplacePipelineTest` | written, compiles, **not run on device yet** | Failed verification leaves the original byte-identical with no target and no temp; undecodable input is rejected untouched; a stale temp from a crash is overwritten, not trusted; an occupied `.webp` target is left alone and `-1` is used |
+| `JournalTest` *(next)* | planned | Room rows: encoding → done/skipped/failed, key migration on extension change, `handledPaths` fast path, `sweepInterrupted` for all three crash states |
+| `MediaStoreTest` *(next)* | planned | Row updated in place with `IS_PENDING` toggled; extension change inserts new row preserving `DATE_TAKEN`/`DATE_ADDED` and deletes the old one; fallback scanner path |
+| `InterruptionTest` *(next)* | planned | Process kill mid-encode (debug hook) leaves no `.tmp` and no damage on next sweep |
+| `VideoEngineTest` *(v0.4)* | planned | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
+| `PdfEngineTest` *(v0.5)* | planned | Scanned PDF shrinks, page count stable, text still extractable |
 
 ### 3. Manual — device matrix
 
@@ -48,21 +59,24 @@ Committed binaries, small but real:
 
 | File | Purpose |
 | --- | --- |
-| `photo-4k.jpg` | 12 MP photo with EXIF orientation and GPS |
-| `screenshot.png` | Flat-colour UI screenshot, the lossless case |
-| `clip-3s.mp4` | H.264 240p, 3 s, AAC audio |
-| `clip-rotated.mp4` | Portrait video with rotation metadata |
-| `clip-truncated.mp4` | Cut mid-moov: must fail verification, not crash |
-| `scan-2p.pdf` | Two-page scanned document with 300 DPI images |
-| `signed.pdf` | Signed PDF: must be skipped untouched |
-| `notes.txt` | Non-media file: must never be considered |
+| `photo-wide.jpg` | 2400×1800 JPEG, 479,431 B, with capture date and GPS EXIF |
+| `photo-portrait.jpg` | Stored 1600×1200 with orientation 6 (displayed 1200×1600), 121,950 B, date and GPS |
+| `screenshot.png` | 1080×2400 flat UI PNG, 17,534 B — the lossless WebP case |
+| `notes.txt` | Non-media text, also used renamed as undecodable `.jpg` input |
+
+Planned for later milestones: `clip-3s.mp4`, `clip-rotated.mp4`,
+`clip-truncated.mp4`, `scan-2p.pdf`, `signed.pdf`.
 
 ## Running
 
 ```sh
-./gradlew test                 # JVM tests
-./gradlew connectedAndroidTest # instrumented, needs a device
+./gradlew :app:testDebugUnitTest      # JVM tests
+./gradlew :app:assembleDebugAndroidTest  # compiles instrumented tests (no device needed)
+./gradlew connectedDebugAndroidTest   # instrumented, needs a device
 ```
+
+The gradle build and test suite take several minutes on a slow machine; do not
+interrupt a first build after dependency changes.
 
 ## Quality floors
 
@@ -73,12 +87,17 @@ Compression is a quality trade, so the tests encode the trade:
 | Space saver | 40 dB | ≥ 93 |
 | Super space saver | 32 dB | ≥ 80 |
 
-A preset change that drops below the floor fails the build. VMAF is sampled on
-short clips only, because it is slow.
+These floor checks are not implemented yet: current instrumented image tests
+assert full decode, dimensions, metadata, pixel equality for lossless PNG and
+the ≥10 % size rule. A PSNR check on the JPEG fixtures is the next addition.
+A preset change that drops below the floor must fail the build once added;
+VMAF will be sampled on short clips only because it is slow.
 
 ## What is deliberately not tested
 
-- OEM codec quirks on every SoC — impossible; mitigated by verification at
-  runtime and the deep-verify sample (ADR 0005).
+- OEM codec quirks on every SoC — impossible; mitigated by runtime
+  verification and the planned deep-verify sample (ADR 0005).
+- MediaStore fallback `MediaScannerConnection` completing asynchronously
+  within a fixed time — device-dependent; tests assert the warning path.
 - UI pixel rendering — Compose previews and manual checks cover it; screenshot
   tests are not worth the maintenance for four screens.
