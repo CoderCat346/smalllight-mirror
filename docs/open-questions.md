@@ -22,6 +22,10 @@ on it when the answer arrives.
 | 14 | Big Light scope | photos only in v0.5; video/PDF enhancement not offered | ADR 0013 |
 | 15 | Downloading models/libraries at app start | no runtime code downloads; models under ~5 MB bundled; larger models need the ADR 0014 download path and INTERNET permission | ADR 0014 |
 | 16 | PDF compression: what kinds are handled | raster JPEG/Flate images in page/form resources; inline images, JPEG 2000 and alpha/CMYK images skipped | ADR 0012 |
+| 17 | Duplicate removal: on by default? | no; checkbox starts unchecked every run, and the map option starts unchecked | ADR 0015 |
+| 18 | Duplicate identity and keeper | exact bytes only (full SHA-256); keep oldest modified, then shortest path, then lexical path | ADR 0015 |
+| 19 | Duplicate map location | `Documents/Small Light/duplicate-map-YYYYMMDD-HHMMSS.txt`, optional, local only | ADR 0015 |
+| 20 | Diagnostics output and privacy | developer mode off by default; reports under `Documents/Small Light/reports/`; no upload, no INTERNET | ADR 0016 |
 
 ## Answered
 
@@ -37,3 +41,5 @@ on it when the answer arrives.
 | PDF engine | PDFBox-Android 2.0.27.0, on-device, no new language | ADR 0012 |
 | Big Light engine | LiteRT + bundled MIT FEQE model, tiled, on-device; original kept | ADR 0013 |
 | Network / downloadable assets | Code never downloaded; tiny models bundled; large models only with pinned hash + user-visible download; no INTERNET permission yet | ADR 0014 |
+| Duplicate cleanup | opt-in exact copies only, before compression, with an optional path map | ADR 0015 |
+| Developer diagnostics | persisted switch, local `.md`/`.json`, optional auto-save, self-checks | ADR 0016 |

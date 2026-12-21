@@ -57,6 +57,22 @@ what it did.
   downloads rejected; larger models would use the ADR 0014 pinned-download
   path.
 
+## v0.5.1 — Duplicate cleanup and diagnostics *(built, awaiting device test — ADR 0015, 0016)*
+
+- Opt-in **Remove exact duplicate copies** in the plan dialog, off on every
+  opening. Full-content SHA-256 only, deterministic keeper (oldest mtime, then
+  shortest path), lazy scan with progress and cancel.
+- Duplicate pass runs before compression; removed paths are excluded from
+  compression work, journal rows are cleaned up, MediaStore rows are deleted
+  with warnings instead of aborting the run.
+- Optional map at `Documents/Small Light/duplicate-map-*.txt` listing kept and
+  removed absolute paths; preflight write refuses deletion if it cannot be
+  written, and updates per group.
+- Developer mode in Advanced (off by default): local `.md` + `.json` reports
+  under `Documents/Small Light/reports/`, optional auto-save after each run,
+  and five self-checks. No telemetry, no new permission.
+- Diagnostics schema 1 with JVM fixtures for plan replay and report totals.
+
 ## v0.6 — Video
 
 - Media3 Transformer engine, resolution/bitrate caps, audio copy, HEVC option.
@@ -88,7 +104,8 @@ what it did.
 
 ## Backlog (not scheduled)
 
-- Duplicate-file finder (hash-based) — often frees more than compression.
+- Similar-photo review (perceptual hashes) as a separate opt-in screen; v0.5.1
+  only removes byte-for-byte copies.
 - Junk cleanup: empty folders, thumbnails, orphaned caches.
 - AVIF encoding where hardware supports it.
 - FFmpeg fallback for exotic containers (licence decision, ADR 0007).

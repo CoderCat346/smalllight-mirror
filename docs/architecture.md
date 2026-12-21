@@ -55,7 +55,8 @@ preview list shows the biggest predicted wins first.
 **Confirm.** The user sees the number, the mode, how many photos and PDFs will
 be compressed and what will not be touched. Super mode adds an explicit
 acknowledgement; replacing originals in place is stated plainly. In v0.5 the
-dialog says videos are estimated but not changed yet.
+dialog says videos are estimated but not changed yet. Since v0.5.1 it also
+offers the off-by-default exact-duplicate pass and its optional map (ADR 0015).
 
 **Execute.** A foreground `dataSync` service owns the run and processes one
 file at a time in planner order (images smallest first, then PDFs). Per file: journal
@@ -65,6 +66,29 @@ rename → delete old name when the extension changed → reconcile MediaStore �
 journal `done` → plan the next file. Hooks keep a provider failure from
 aborting the file move (ADR 0011). PDFs use the same order with PDFBox +
 `PdfRenderer` in the encode/verify slots and keep their name (ADR 0012).
+
+## Duplicate pass
+
+When the user ticks **Remove exact duplicate copies** (off by default, ADR 0015),
+the service does one extra phase before compression:
+
+```
+scan ──► plan ──► duplicate scan ──► verify keeper ──► unlink copies ──► compress
+                         │                  │                │
+                         │                  │                └─ MediaStore row first,
+                         │                  │                   then file; journal row cleanup
+                         │                  └─ size + mtime + full SHA-256 re-check
+                         └─ size buckets ──► full SHA-256 per collision
+```
+
+Only byte-for-byte copies are grouped. The keeper is the oldest known
+`DATE_MODIFIED`, then shortest path, then lexical path, then storage identity.
+The optional map under `Documents/Small Light/` is preflighted before the first
+delete, written with the planned group before its copies are unlinked, and
+rewritten with the actual result after the group. If the map cannot be written,
+duplicate deletion is refused or stopped; a map may over-report a failed
+removal, never silently omit a successful one. Removed paths are filtered out of
+the compression work and their journal rows are deleted.
 
 ## Big Light
 
@@ -125,6 +149,18 @@ this, and the journal row moves to the new path.
 - The journal is persistent mutable state written through Room; `sweepInterrupted`
   runs at the start of every service run before anything else touches files.
 
+## Diagnostics
+
+Developer mode (ADR 0016) is a local, opt-in recorder. `DiagnosticsRecorder`
+keeps the last plan snapshot, compression/Big Light runs, events, per-file
+outcomes, duplicate groups, self-checks and sanitised exceptions in process
+memory. `DiagnosticsReporter` renders one `ReportModel` to deterministic JSON
+(`ReportJson`) and Markdown (`ReportMarkdown`) under
+`Documents/Small Light/reports/`. Auto-save, when enabled, runs after the run is
+finalised and cannot turn a successful run into a failed one. There is no
+network path, and exception messages/traces have absolute paths replaced with
+`<path>`.
+
 ## Error taxonomy
 
 Every failure gets a code, shown in the report and used for retry policy:
@@ -171,6 +207,9 @@ pinned by SHA-256, user-visible, and the only permission added will be
 
 ## Settings
 
-DataStore, versioned, with defaults in one file (`SettingsDefaults.kt`) so
-"reset to default" is a one-liner and the UI cannot drift from the engine.
-Export/import is JSON with a schema version.
+The Advanced controls are local Compose state in this build; resetting them is a
+one-liner in the screen. Developer mode and report auto-save are the first
+persisted settings, stored in `SharedPreferences` (`DeveloperSettings`) because
+they must survive leaving the screen. A versioned settings model with
+export/import is planned for v0.7; when it lands, these two flags join it and
+the DataStore dependency can be introduced once for all settings.

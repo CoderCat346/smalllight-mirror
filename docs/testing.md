@@ -3,10 +3,11 @@
 The app's failure mode is data loss, so tests are weighted towards *not
 destroying things* rather than towards coverage percentages.
 
-Current state: JVM unit tests pass (`./gradlew :app:testDebugUnitTest`),
-including the new PDF estimator and Big Light tiling/naming tests.
-Instrumented tests compile (`:app:assembleDebugAndroidTest`) but have not run
-yet because no device is connected (`./gradlew connectedDebugAndroidTest`).
+Current state: 115 JVM unit tests pass (`./gradlew :app:testDebugUnitTest`),
+including duplicate finding/mapping, PDF estimation, Big Light tiling/naming
+and diagnostics fixture/schema tests. `:app:assembleDebug` and
+`:app:assembleDebugAndroidTest` succeed. Instrumented tests have not run yet
+because no device is connected (`./gradlew connectedDebugAndroidTest`).
 
 ## Layers
 
@@ -24,6 +25,9 @@ Pure Kotlin, no device, fast enough to run on every save.
 | `ImageTargetsTest` | Size caps and quality per mode, orientation preserved, no upscaling, PNG lossless only on API 30+, HEIC/AVIF capability flags, output names change to `.webp` |
 | `PathPolicyTest` | `Android/data`, `Android/obb` and `.smalllight.tmp` excluded; temp path in the same directory; `.jpg`/`.png` → `.webp`, `-1`/`-2` collision suffixes, `.webp` source stays itself |
 | `FileFingerprintTest` | Size + first/last MiB hash is stable, distinguishes content, handles small files |
+| `DuplicateFinderTest` | Exact same-size copies grouped by full SHA-256; different middle bytes not grouped; keeper is oldest → shortest path → lexical; unknown mtime sorts last; missing/unreadable/zero-byte ignored; cancel stops before remaining hashes; progress over collisions; largest reclaim first |
+| `DuplicateMapTest` | Timestamped file name; kept/removed block layout and totals; empty state; newlines neutralised |
+| `DiagnosticsReportTest` | Plan fixture replays through `Planner` and matches expected totals/items; sample report fixture parses with coherent schema/totals/duplicate bytes; JSON encoder key set and parse-back; Markdown renders same facts; exception path sanitiser |
 | `CompressionMarkerTest` | Encode/parse round-trip, tolerant of corrupt/foreign markers, policy match is exact, XMP packet extraction |
 | `RunGuardsTest` | SEVERE pauses, resume only at LIGHT; low battery pauses only when not charging, threshold 15 %; thermal wins over user pause; unknown status never blocks |
 | `LibrarySnapshotTest` | Sorting by (volume, id), O(n) diff for unchanged/changed/added/removed rows, same row id on two volumes stays distinct |
@@ -49,6 +53,9 @@ JVM.
 | `VideoEngineTest` *(v0.4)* | planned | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
 | `PdfEngineTest` *(v0.4)* | planned (needs a fixture PDF) | Scanned PDF shrinks, page count stable, text still extractable, encrypted/JPEG-2000 inputs skipped, bad output rejected by PdfRenderer |
 | `EnhanceEngineTest` *(v0.5)* | planned | A degraded JPEG is enhanced to the same dimensions, output is saved as a new file, the source stays byte-identical, a second run creates `-big-light-2.jpg` |
+| `DuplicateDeleteTest` *(v0.5.1)* | planned | Verified copy removed through MediaStore then disk; stale size/mtime/hash skips deletion; provider refusal still unlinks and reports a warning; kept copy re-check aborts its group; journal row for removed path is gone |
+| `DuplicateMapWriteTest` *(v0.5.1)* | planned | Map preflight failure removes nothing; per-group plan is written before deletion; map update failure stops further deletions; parser finds every removed path in `Documents/Small Light/duplicate-map-*.txt` |
+| `DiagnosticsReportAppTest` *(v0.5.1)* | planned | Generated report pair appears under `Documents/Small Light/reports/`, parses as schema 1, and contains no path in sanitised exceptions |
 
 ### 3. Manual — device matrix
 
@@ -66,6 +73,13 @@ Committed binaries, small but real:
 | `photo-portrait.jpg` | Stored 1600×1200 with orientation 6 (displayed 1200×1600), 121,950 B, date and GPS |
 | `screenshot.png` | 1080×2400 flat UI PNG, 17,534 B — the lossless WebP case |
 | `notes.txt` | Non-media text, also used renamed as undecodable `.jpg` input |
+
+Diagnostics fixtures (`tests/fixtures/diagnostics/`):
+
+| File | Purpose |
+| --- | --- |
+| `plan-space-saver.json` | Planner inputs + expected totals/decisions; replayed by JVM tests |
+| `sample-report.json` | Complete schema-1 diagnostics report; parsed and checked for coherent totals |
 
 Planned for later milestones: `clip-3s.mp4`, `clip-rotated.mp4`,
 `clip-truncated.mp4`, `scan-2p.pdf`, `signed.pdf`.
