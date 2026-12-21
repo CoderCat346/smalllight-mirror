@@ -1,0 +1,75 @@
+{
+  "mode": "SpaceSaver",
+  "sdkInt": 34,
+  "candidates": [
+    {
+      "id": 1,
+      "path": "/storage/emulated/0/DCIM/photo.jpg",
+      "displayName": "photo.jpg",
+      "sizeBytes": 4194304,
+      "kind": "Image",
+      "mimeType": "image/jpeg",
+      "dateModifiedSeconds": 1700000000,
+      "width": 4032,
+      "height": 3024,
+      "durationMs": 0,
+      "volume": "external"
+    },
+    {
+      "id": 2,
+      "path": "/storage/emulated/0/Documents/scan.pdf",
+      "displayName": "scan.pdf",
+      "sizeBytes": 2097152,
+      "kind": "Pdf",
+      "mimeType": "application/pdf",
+      "dateModifiedSeconds": 1700000000,
+      "width": 0,
+      "height": 0,
+      "durationMs": 0,
+      "volume": "external"
+    },
+    {
+      "id": 3,
+      "path": "/storage/emulated/0/DCIM/thumb.jpg",
+      "displayName": "thumb.jpg",
+      "sizeBytes": 307200,
+      "kind": "Image",
+      "mimeType": "image/jpeg",
+      "dateModifiedSeconds": 1700000000,
+      "width": 4032,
+      "height": 3024,
+      "durationMs": 0,
+      "volume": "external"
+    }
+  ],
+  "expected": {
+    "scannedCount": 3,
+    "scannedBytes": 6598656,
+    "eligibleCount": 2,
+    "eligibleSourceBytes": 6291456,
+    "estimatedBytesAfter": 2369390,
+    "estimatedSavingsBytes": 3922066,
+    "skippedCount": 1,
+    "pendingCount": 0,
+    "items": [
+      {
+        "id": 1,
+        "decision": "compress",
+        "estimatedBytesAfter": 586811,
+        "skipReason": null
+      },
+      {
+        "id": 2,
+        "decision": "compress",
+        "estimatedBytesAfter": 1782579,
+        "skipReason": null
+      },
+      {
+        "id": 3,
+        "decision": "skip",
+        "estimatedBytesAfter": null,
+        "skipReason": "TooSmall"
+      }
+    ]
+  }
+}

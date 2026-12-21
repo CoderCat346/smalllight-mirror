@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "reportId": "20261221-143005",
+  "generatedAt": "2026-12-21T14:30:05+05:30",
+  "app": {
+    "packageName": "page.farba.smalllight",
+    "versionName": "0.5.1",
+    "versionCode": 6
+  },
+  "device": {
+    "manufacturer": "Google",
+    "model": "Pixel 8",
+    "sdkInt": 35,
+    "release": "15",
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a"
+    ]
+  },
+  "access": {
+    "storageState": "AllFiles",
+    "allFiles": true,
+    "legacyRead": true,
+    "legacyWrite": true,
+    "notificationsGranted": true
+  },
+  "plan": {
+    "mode": "SpaceSaver",
+    "scannedCount": 3,
+    "scannedBytes": 6598656,
+    "eligibleCount": 2,
+    "eligibleSourceBytes": 6291456,
+    "estimatedBytesAfter": 2369390,
+    "estimatedSavingsBytes": 3922066,
+    "skippedCount": 1,
+    "pendingCount": 0,
+    "items": [
+      {
+        "id": 1,
+        "path": "/storage/emulated/0/DCIM/photo.jpg",
+        "displayName": "photo.jpg",
+        "kind": "Image",
+        "sizeBytes": 4194304,
+        "decision": "compress",
+        "estimatedBytesAfter": 586811,
+        "skipReason": null
+      },
+      {
+        "id": 2,
+        "path": "/storage/emulated/0/Documents/scan.pdf",
+        "displayName": "scan.pdf",
+        "kind": "Pdf",
+        "sizeBytes": 2097152,
+        "decision": "compress",
+        "estimatedBytesAfter": 1782579,
+        "skipReason": null
+      },
+      {
+        "id": 3,
+        "path": "/storage/emulated/0/DCIM/thumb.jpg",
+        "displayName": "thumb.jpg",
+        "kind": "Image",
+        "sizeBytes": 307200,
+        "decision": "skip",
+        "estimatedBytesAfter": null,
+        "skipReason": "TooSmall"
+      }
+    ]
+  },
+  "runs": [
+    {
+      "id": "compression-20261221-143010-0",
+      "kind": "compression",
+      "startedAt": "2026-12-21T14:30:10+05:30",
+      "finishedAt": "2026-12-21T14:32:00+05:30",
+      "mode": "SpaceSaver",
+      "flags": {
+        "removeDuplicates": true,
+        "writeDuplicateMap": true
+      },
+      "cancelled": false,
+      "errorMessage": null,
+      "totals": {
+        "total": 4,
+        "processed": 4,
+        "compressed": 2,
+        "skipped": 1,
+        "failed": 1,
+        "bytesSaved": 4204645,
+        "duplicatesRemoved": 1,
+        "duplicateBytesFreed": 524288,
+        "warnings": 1,
+        "enhanced": 0,
+        "outputBytes": 2086811
+      },
+      "events": [
+        {
+          "at": "2026-12-21T14:30:10+05:30",
+          "kind": "run_started",
+          "message": "mode=SpaceSaver removeDuplicates=true writeDuplicateMap=true"
+        },
+        {
+          "at": "2026-12-21T14:30:12+05:30",
+          "kind": "duplicate_map_created",
+          "message": "/storage/emulated/0/Documents/Small Light/duplicate-map-20261221-143010.txt"
+        },
+        {
+          "at": "2026-12-21T14:32:00+05:30",
+          "kind": "run_finished",
+          "message": "cancelled=false compressed=2 skipped=1 failed=1"
+        }
+      ],
+      "files": [
+        {
+          "path": "/storage/emulated/0/DCIM/photo.jpg",
+          "displayName": "photo.jpg",
+          "kind": "Image",
+          "outcome": "compressed",
+          "sourceBytes": 4194304,
+          "outputBytes": 586811,
+          "estimatedBytesAfter": 586811,
+          "errorCode": null,
+          "errorMessage": null,
+          "warning": null,
+          "verification": "image_decoded_and_size_checked",
+          "mediaStoreWarning": null
+        },
+        {
+          "path": "/storage/emulated/0/Documents/scan.pdf",
+          "displayName": "scan.pdf",
+          "kind": "Pdf",
+          "outcome": "compressed",
+          "sourceBytes": 2097152,
+          "outputBytes": 1500000,
+          "estimatedBytesAfter": 1782579,
+          "errorCode": null,
+          "errorMessage": null,
+          "warning": null,
+          "verification": "pdf_renderer_verified",
+          "mediaStoreWarning": "MediaStore did not delete its entry"
+        },
+        {
+          "path": "/storage/emulated/0/DCIM/thumb.jpg",
+          "displayName": "thumb.jpg",
+          "kind": "Image",
+          "outcome": "skipped",
+          "sourceBytes": 307200,
+          "outputBytes": null,
+          "estimatedBytesAfter": null,
+          "errorCode": "too_small",
+          "errorMessage": "File is below the minimum size",
+          "warning": null,
+          "verification": null,
+          "mediaStoreWarning": null
+        },
+        {
+          "path": "/storage/emulated/0/DCIM/broken.jpg",
+          "displayName": "broken.jpg",
+          "kind": "Image",
+          "outcome": "failed",
+          "sourceBytes": 900000,
+          "outputBytes": null,
+          "estimatedBytesAfter": 400000,
+          "errorCode": "decode_failed",
+          "errorMessage": "Could not decode image",
+          "warning": null,
+          "verification": null,
+          "mediaStoreWarning": null
+        }
+      ],
+      "duplicateGroups": [
+        {
+          "hash": "524288:0123456789abcdef",
+          "sizeBytes": 524288,
+          "keptPath": "/storage/emulated/0/DCIM/photo.jpg",
+          "duplicatePaths": [
+            "/storage/emulated/0/Pictures/photo copy.jpg"
+          ]
+        }
+      ],
+      "duplicateMapPath": "/storage/emulated/0/Documents/Small Light/duplicate-map-20261221-143010.txt",
+      "bigLightOutputs": [],
+      "exceptions": []
+    }
+  ],
+  "selfChecks": [
+    {
+      "name": "storage_access",
+      "passed": true,
+      "detail": "Storage state: AllFiles"
+    },
+    {
+      "name": "bundled_big_light_model",
+      "passed": true,
+      "detail": "Model asset models/Sensifai_Enhancement_TFLite.tflite present (199952 bytes)"
+    }
+  ],
+  "exceptions": [
+    {
+      "context": "duplicate_map_update",
+      "message": "Could not write <path>",
+      "sanitizedTrace": "java.io.IOException: Could not write <path>\n\tat page.farba.smalllight.data.LocalFiles.writeTextAtomic(LocalFiles.kt:52)"
+    }
+  ]
+}
