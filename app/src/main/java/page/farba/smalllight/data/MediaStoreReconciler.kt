@@ -352,7 +352,9 @@ class MediaStoreReconciler(private val context: Context) {
     }
 
     private fun relativePathFor(volume: String, path: String): String? {
-        val root = if (volume == MediaCandidate.VOLUME_EXTERNAL) {
+        val root = if (volume == MediaCandidate.VOLUME_EXTERNAL ||
+            volume == MediaStore.VOLUME_EXTERNAL_PRIMARY
+        ) {
             @Suppress("DEPRECATION")
             Environment.getExternalStorageDirectory().absolutePath
         } else {
