@@ -6,8 +6,9 @@ destroying things* rather than towards coverage percentages.
 Current state: 115 JVM unit tests pass (`./gradlew :app:testDebugUnitTest`),
 including duplicate finding/mapping, PDF estimation, Big Light tiling/naming
 and diagnostics fixture/schema tests. `:app:assembleDebug` and
-`:app:assembleDebugAndroidTest` succeed. Instrumented tests have not run yet
-because no device is connected (`./gradlew connectedDebugAndroidTest`).
+`:app:assembleDebugAndroidTest` succeed, and all ten instrumented test classes
+for shipped features are written and compile. Instrumented tests have not run
+yet because no device is connected (`./gradlew connectedDebugAndroidTest`).
 
 ## Layers
 
@@ -36,7 +37,7 @@ Pure Kotlin, no device, fast enough to run on every save.
 
 Room journal persistence is not unit-tested on the JVM because Room needs an
 Android SQLite provider; journal behaviour is covered by the instrumented
-tests below (planned `JournalTest`, ADR 0011).
+tests below (`JournalTest`, ADR 0011).
 
 ### 2. Instrumented tests — `tests/androidTest/`
 
@@ -45,17 +46,17 @@ JVM.
 
 | Target | Status | What must be proven |
 | --- | --- | --- |
-| `ImageEngineTest` | written, compiles, **not run on device yet** | Portrait JPEG rotates by EXIF and is replaced by a smaller `.webp`; space saver keeps 2400 px, super saver caps at 1600 px; PNG becomes lossless WebP with identical sampled pixels; metadata (dates, make, GPS, marker) survives; re-running on a marked output is skipped as `already_compressed` |
+| `ImageEngineTest` | written, compiles, **not run on device yet** | Portrait JPEG rotates by EXIF and is replaced by a smaller `.webp`; space saver keeps 2400 px, super saver caps at 1600 px; PNG becomes lossless WebP with identical sampled pixels; metadata (dates, make, GPS, marker) survives; re-running on a marked output is skipped as `already_compressed`; space saver and super saver wide-photo outputs meet their luma-PSNR floors |
 | `ReplacePipelineTest` | written, compiles, **not run on device yet** | Failed verification leaves the original byte-identical with no target and no temp; undecodable input is rejected untouched; a stale temp from a crash is overwritten, not trusted; an occupied `.webp` target is left alone and `-1` is used |
-| `JournalTest` *(next)* | planned | Room rows: encoding → done/skipped/failed, key migration on extension change, `handledPaths` fast path, `sweepInterrupted` for all three crash states |
-| `MediaStoreTest` *(next)* | planned | Row updated in place with `IS_PENDING` toggled; extension change inserts new row preserving `DATE_TAKEN`/`DATE_ADDED` and deletes the old one; fallback scanner path |
-| `InterruptionTest` *(next)* | planned | Process kill mid-encode (debug hook) leaves no `.tmp` and no damage on next sweep |
-| `VideoEngineTest` *(v0.4)* | planned | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
-| `PdfEngineTest` *(v0.4)* | planned (needs a fixture PDF) | Scanned PDF shrinks, page count stable, text still extractable, encrypted/JPEG-2000 inputs skipped, bad output rejected by PdfRenderer |
-| `EnhanceEngineTest` *(v0.5)* | planned | A degraded JPEG is enhanced to the same dimensions, output is saved as a new file, the source stays byte-identical, a second run creates `-big-light-2.jpg` |
-| `DuplicateDeleteTest` *(v0.5.1)* | planned | Verified copy removed through MediaStore then disk; stale size/mtime/hash skips deletion; provider refusal still unlinks and reports a warning; kept copy re-check aborts its group; journal row for removed path is gone |
-| `DuplicateMapWriteTest` *(v0.5.1)* | planned | Map preflight failure removes nothing; per-group plan is written before deletion; map update failure stops further deletions; parser finds every removed path in `Documents/Small Light/duplicate-map-*.txt` |
-| `DiagnosticsReportAppTest` *(v0.5.1)* | planned | Generated report pair appears under `Documents/Small Light/reports/`, parses as schema 1, and contains no path in sanitised exceptions |
+| `JournalTest` | written, compiles, **not run on device yet** | Room rows: encoding → done/skipped/failed, key migration on extension change, `handledPaths` fast path, marker-confirmed done, `removePath` drops only the removed duplicate's row, `sweepInterrupted` for all three crash states |
+| `MediaStoreTest` | written, compiles, **not run on device yet** | Row updated in place with `IS_PENDING` toggled; extension change inserts new row preserving `DATE_TAKEN`/`DATE_ADDED` and deletes the old one; missing row falls back to the scanner with a warning |
+| `InterruptionTest` | written, compiles, **not run on device yet** | Simulated process kill mid-encode (journal row + written temp) is swept on the next start without touching the original, and a retry compresses it |
+| `VideoEngineTest` *(v0.6)* | planned | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
+| `PdfEngineTest` | written, compiles, **not run on device yet** | Scanned PDF shrinks, page count stays 2, text extracts, `PdfRenderer` opens the replaced file; encrypted and JPEG-2000-only PDFs are skipped untouched; garbage output and wrong page count fail `PdfVerifier`; corrupt input fails decode without touching the source. PDF inputs are generated in-test with PDFBox |
+| `EnhanceEngineTest` | written, compiles, **not run on device yet** | A degraded JPEG is enhanced to the same dimensions, output is saved as a new file, the source stays byte-identical, a second run creates `-big-light-2.jpg`, and cancellation leaves no output |
+| `DuplicateDeleteTest` | written, compiles, **not run on device yet** | Verified copy is removed through MediaStore then disk and its journal row disappears; stale size/mtime/hash skips deletion and keeps the row; provider refusal still unlinks the file and reports a warning; a changed kept copy aborts its group |
+| `DuplicateMapWriteTest` | written, compiles, **not run on device yet** | Map preflight failure removes nothing; per-group plan is written before the first unlink; map update failure stops further groups' deletions; the written `duplicate-map-*.txt` lists every kept and removed path under the chosen Documents folder |
+| `DiagnosticsReportAppTest` | written, compiles, **not run on device yet** | Generated report pair appears under `Documents/Small Light/reports/`, parses as schema 1, round-trips the report id and package, and replaces raw absolute paths in sanitised exceptions; self-checks all pass with storage access |
 
 ### 3. Manual — device matrix
 
@@ -82,7 +83,9 @@ Diagnostics fixtures (`tests/fixtures/diagnostics/`):
 | `sample-report.json` | Complete schema-1 diagnostics report; parsed and checked for coherent totals |
 
 Planned for later milestones: `clip-3s.mp4`, `clip-rotated.mp4`,
-`clip-truncated.mp4`, `scan-2p.pdf`, `signed.pdf`.
+`clip-truncated.mp4` (v0.6 video). `PdfEngineTest` builds its scanned,
+encrypted and JPEG-2000 inputs in-test with PDFBox instead of committing
+binary PDF fixtures.
 
 Big Light model: `app/src/main/assets/models/Sensifai_Enhancement_TFLite.tflite`
 (199,952 B) with its MIT `LICENSE.txt`; provenance is recorded in
@@ -108,11 +111,12 @@ Compression is a quality trade, so the tests encode the trade:
 | Space saver | 40 dB | ≥ 93 |
 | Super space saver | 32 dB | ≥ 80 |
 
-These floor checks are not implemented yet: current instrumented image tests
-assert full decode, dimensions, metadata, pixel equality for lossless PNG and
-the ≥10 % size rule. A PSNR check on the JPEG fixtures is the next addition.
-A preset change that drops below the floor must fail the build once added;
-VMAF will be sampled on short clips only because it is slow.
+Image floor checks are implemented in `ImageEngineTest`: luma PSNR between
+the source (scaled to the output size when the mode downscales) and the
+compressed output is sampled every second pixel and must meet 40 dB (space
+saver) and 32 dB (super saver). A preset change that drops below the floor
+fails the build on a device. Video VMAF sampling is still planned for v0.6
+and will only run on short clips because it is slow.
 
 ## What is deliberately not tested
 

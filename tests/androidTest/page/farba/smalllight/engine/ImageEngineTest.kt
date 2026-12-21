@@ -20,6 +20,7 @@ import page.farba.smalllight.core.ErrorCode
 import page.farba.smalllight.core.CompressionMode
 import page.farba.smalllight.core.Policy
 import java.io.File
+import kotlin.math.log10
 
 @RunWith(AndroidJUnit4::class)
 class ImageEngineTest {
@@ -151,5 +152,97 @@ class ImageEngineTest {
         }
         before.recycle()
         after!!.recycle()
+    }
+
+    @Test
+    fun spaceSaverWidePhotoMeetsLumaPsnrFloor() {
+        val source = TestFixtures.copyAsset("photo-wide.jpg", workspace)
+        val reference = File(workspace, "reference-space.jpg")
+        source.copyTo(reference, overwrite = true)
+        val target = ImageFileProcessor.targetFor(source)
+
+        val result = ImageFileProcessor().process(source, target, spacePolicy(), "image/jpeg")
+
+        assertTrue("Expected Compressed but was $result", result is ImageFileProcessor.Result.Compressed)
+        assertEquals(2400 to 1800, decodeBounds(target))
+        val psnr = lumaPsnr(reference, target)
+        assertTrue(
+            "Space saver luma PSNR ${"%.2f".format(psnr)} dB is below the 40 dB floor",
+            psnr >= SPACE_SAVER_PSNR_FLOOR,
+        )
+    }
+
+    @Test
+    fun superSaverWidePhotoMeetsLumaPsnrFloor() {
+        val source = TestFixtures.copyAsset("photo-wide.jpg", workspace)
+        val reference = File(workspace, "reference-super.jpg")
+        source.copyTo(reference, overwrite = true)
+        val target = ImageFileProcessor.targetFor(source)
+
+        val result = ImageFileProcessor().process(source, target, superPolicy(), "image/jpeg")
+
+        assertTrue("Expected Compressed but was $result", result is ImageFileProcessor.Result.Compressed)
+        assertEquals(1600 to 1200, decodeBounds(target))
+        val psnr = lumaPsnr(reference, target)
+        assertTrue(
+            "Super saver luma PSNR ${"%.2f".format(psnr)} dB is below the 32 dB floor",
+            psnr >= SUPER_SAVER_PSNR_FLOOR,
+        )
+    }
+
+    /**
+     * Luma PSNR between the source (scaled to the output's dimensions when the
+     * policy downscales) and the compressed output, sampled every second pixel
+     * so the 2400 px fixture stays fast on low-end devices.
+     */
+    private fun lumaPsnr(sourceFile: File, outputFile: File): Double {
+        val decodedReference = BitmapFactory.decodeFile(sourceFile.absolutePath)
+        assertNotNull("Reference image must decode", decodedReference)
+        val decodedOutput = BitmapFactory.decodeFile(outputFile.absolutePath)
+        assertNotNull("Compressed output must decode", decodedOutput)
+        var reference = decodedReference!!
+        val output = decodedOutput!!
+        try {
+            if (reference.width != output.width || reference.height != output.height) {
+                val scaled = Bitmap.createScaledBitmap(reference, output.width, output.height, true)
+                if (scaled !== reference) {
+                    reference.recycle()
+                    reference = scaled
+                }
+            }
+            val width = output.width
+            val height = output.height
+            val referenceRow = IntArray(width)
+            val outputRow = IntArray(width)
+            var squaredError = 0.0
+            var samples = 0L
+            for (y in 0 until height step 2) {
+                reference.getPixels(referenceRow, 0, width, 0, y, width, 1)
+                output.getPixels(outputRow, 0, width, 0, y, width, 1)
+                for (x in 0 until width step 2) {
+                    val a = referenceRow[x]
+                    val b = outputRow[x]
+                    val lumaA = 0.299 * ((a shr 16) and 0xFF) +
+                        0.587 * ((a shr 8) and 0xFF) +
+                        0.114 * (a and 0xFF)
+                    val lumaB = 0.299 * ((b shr 16) and 0xFF) +
+                        0.587 * ((b shr 8) and 0xFF) +
+                        0.114 * (b and 0xFF)
+                    val diff = lumaA - lumaB
+                    squaredError += diff * diff
+                    samples++
+                }
+            }
+            val mse = squaredError / samples
+            return if (mse <= 0.0) 99.0 else 10.0 * log10(255.0 * 255.0 / mse)
+        } finally {
+            reference.recycle()
+            output.recycle()
+        }
+    }
+
+    private companion object {
+        const val SPACE_SAVER_PSNR_FLOOR = 40.0
+        const val SUPER_SAVER_PSNR_FLOOR = 32.0
     }
 }
