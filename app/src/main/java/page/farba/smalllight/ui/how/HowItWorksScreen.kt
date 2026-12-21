@@ -77,9 +77,9 @@ fun HowItWorksScreen(onBack: () -> Unit) {
             Step(
                 number = "2",
                 title = "We make a smaller copy",
-                body = "Photos are re-saved in a newer, tighter format. Videos are re-encoded " +
-                    "at a sensible size for a phone screen. In PDFs, only the pictures inside " +
-                    "are made smaller — the text and pages stay as they are.",
+                body = "Photos are re-saved in a newer, tighter format. In PDFs, only the " +
+                    "pictures inside are made smaller — the text and pages stay as they are. " +
+                    "Videos are not changed yet; they wait for a later build.",
             )
             Step(
                 number = "3",
@@ -105,7 +105,7 @@ fun HowItWorksScreen(onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 listOf(
-                    "Signed or locked PDFs, and PDF text or links",
+                    "Signed or locked PDFs, and PDF text or links (only their pictures shrink)",
                     "Files that would shrink by less than a tenth",
                     "Anything already compressed by us",
                     "Android's own app data folders",
@@ -143,7 +143,8 @@ fun HowItWorksScreen(onBack: () -> Unit) {
                     text = "Space saver aims for output you cannot tell apart from the " +
                         "original at normal viewing. Super space saver compresses harder: " +
                         "photos may look softer and video may look blurry on a large screen. " +
-                        "We warn you before switching to it.",
+                        "We warn you before switching to it. Big Light is the opposite: it " +
+                        "enhances copies of photos you pick and never changes the original.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Paper,
                 )

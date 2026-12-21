@@ -56,7 +56,10 @@ private enum class VideoCodec(val label: String) {
  * wired to an engine yet. The banner says so rather than pretending.
  */
 @Composable
-fun AdvancedScreen(onBack: () -> Unit) {
+fun AdvancedScreen(
+    onBack: () -> Unit,
+    onOpenBigLight: () -> Unit = {},
+) {
     var imageQuality by rememberSaveable { mutableStateOf(80) }
     var maxDimension by rememberSaveable { mutableStateOf(2048) }
     var codec by rememberSaveable { mutableStateOf(VideoCodec.H264) }
@@ -83,6 +86,13 @@ fun AdvancedScreen(onBack: () -> Unit) {
                 .padding(bottom = 28.dp),
         ) {
             PreviewBanner()
+
+            SectionHeader("Quality")
+            NavSetting(
+                title = "Big Light",
+                subtitle = "Restore detail in photos that were compressed too hard",
+                onClick = onOpenBigLight,
+            )
 
             SectionHeader("Compression")
             SliderSetting(
@@ -162,7 +172,8 @@ fun AdvancedScreen(onBack: () -> Unit) {
             text = {
                 Text(
                     text = "“$feature” is planned for a later milestone. " +
-                        "This build is the interface only — nothing is compressed yet.",
+                        "Photos and PDFs are already compressed from the Home screen; " +
+                        "this control is not wired up yet.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -222,7 +233,7 @@ private fun PreviewBanner() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Preview build — these settings are not applied yet.",
+            text = "Preview settings — Big Light works today; the sliders below are not applied yet.",
             style = MaterialTheme.typography.bodySmall,
             color = Amber,
         )
