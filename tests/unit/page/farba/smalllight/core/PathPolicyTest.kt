@@ -46,6 +46,36 @@ class PathPolicyTest {
     }
 
     @Test
+    fun `image target path swaps to webp and avoids collisions`() {
+        val source = "/storage/emulated/0/DCIM/photo.jpg"
+        val existing = mutableSetOf<String>()
+
+        assertEquals("/storage/emulated/0/DCIM/photo.webp", PathPolicy.targetPathForImage(source) { it in existing })
+
+        existing += "/storage/emulated/0/DCIM/photo.webp"
+        assertEquals("/storage/emulated/0/DCIM/photo-1.webp", PathPolicy.targetPathForImage(source) { it in existing })
+
+        existing += "/storage/emulated/0/DCIM/photo-1.webp"
+        assertEquals("/storage/emulated/0/DCIM/photo-2.webp", PathPolicy.targetPathForImage(source) { it in existing })
+    }
+
+    @Test
+    fun `webp source targets itself even though it exists`() {
+        val source = "/storage/emulated/0/DCIM/photo.webp"
+        assertEquals(
+            source,
+            PathPolicy.targetPathForImage(source) { it == source },
+        )
+    }
+
+    @Test
+    fun `target path without directory stays relative`() {
+        val source = "photo.jpg"
+        assertEquals("photo.webp", PathPolicy.targetPathForImage(source) { false })
+        assertEquals("photo-1.webp", PathPolicy.targetPathForImage(source) { it == "photo.webp" })
+    }
+
+    @Test
     fun `extension replacement keeps directories and handles dots`() {
         assertEquals(
             "/storage/emulated/0/DCIM/photo.webp",

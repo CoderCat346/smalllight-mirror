@@ -10,15 +10,18 @@ class Planner(private val estimator: SavingsEstimator = SavingsEstimator()) {
         candidates: List<MediaCandidate>,
         policy: Policy,
         excludedPathPrefixes: List<String> = emptyList(),
+        handledPaths: Set<String> = emptySet(),
     ): Plan {
         val items = candidates.map { candidate ->
             val excluded = excludedPathPrefixes.any { prefix ->
                 prefix.isNotEmpty() && candidate.path.startsWith(prefix)
             }
-            val decision = if (excluded) {
-                Decision.Skip(SkipReason.Excluded)
-            } else {
-                estimator.estimate(candidate, policy)
+            val decision = when {
+                excluded -> Decision.Skip(SkipReason.Excluded)
+                // Already handled under this exact policy with unchanged
+                // size and mtime: never offer it again (ADR 0003).
+                candidate.path in handledPaths -> Decision.Skip(SkipReason.AlreadyEfficient)
+                else -> estimator.estimate(candidate, policy)
             }
             PlannedItem(candidate, decision)
         }

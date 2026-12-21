@@ -49,4 +49,25 @@ object PathPolicy {
         val base = if (dot > slash + 1) path.substring(0, dot) else path
         return "$base.$extension"
     }
+
+    /**
+     * Where an image's WebP output should go: same name with `.webp`, unless
+     * that path is taken by another file (or is already the source itself),
+     * in which case a `-1`, `-2`, … suffix is chosen. Never returns an
+     * existing file other than [sourcePath] itself.
+     */
+    fun targetPathForImage(sourcePath: String, exists: (String) -> Boolean): String {
+        val desired = replaceExtension(sourcePath, ImageTargets.OUTPUT_EXTENSION)
+        if (desired == sourcePath || !exists(desired)) return desired
+        val dir = directoryOf(sourcePath)
+        val desiredName = fileNameOf(desired)
+        val base = desiredName.removeSuffix(".${ImageTargets.OUTPUT_EXTENSION}")
+        var n = 1
+        while (true) {
+            val name = "$base-$n.${ImageTargets.OUTPUT_EXTENSION}"
+            val candidate = if (dir.isEmpty()) name else "$dir/$name"
+            if (!exists(candidate)) return candidate
+            n++
+        }
+    }
 }

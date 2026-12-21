@@ -143,14 +143,20 @@ class PlannerTest {
     }
 
     @Test
-    fun `empty exclusion prefix does not exclude everything`() {
+    fun `handled paths are skipped instead of being offered again`() {
+        val kept = candidate(1, MediaKind.Image, 4 * mb, path = "/storage/emulated/0/DCIM/a.jpg")
+        val handled = candidate(2, MediaKind.Image, 4 * mb, path = "/storage/emulated/0/DCIM/b.jpg")
+
         val plan = planner.plan(
-            listOf(candidate(1, MediaKind.Image, 4 * mb)),
+            listOf(kept, handled),
             policy,
-            excludedPathPrefixes = listOf(""),
+            handledPaths = setOf(handled.path),
         )
 
         assertEquals(1, plan.eligible.size)
-        assertFalse(plan.topSavings(5).isEmpty())
+        assertEquals(1L, plan.eligible.single().candidate.id)
+        val skipped = plan.skipped.single()
+        assertEquals(2L, skipped.candidate.id)
+        assertEquals(Decision.Skip(SkipReason.AlreadyEfficient), skipped.decision)
     }
 }
