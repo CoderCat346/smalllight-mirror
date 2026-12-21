@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
@@ -30,13 +31,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import page.farba.smalllight.R
+import page.farba.smalllight.data.DeveloperSettings
+import page.farba.smalllight.data.DiagnosticsReporter
 import page.farba.smalllight.ui.components.AppBar
 import page.farba.smalllight.ui.theme.Amber
 import page.farba.smalllight.ui.theme.Danger
@@ -68,6 +76,17 @@ fun AdvancedScreen(
     var keepScreenOn by rememberSaveable { mutableStateOf(false) }
     var comingSoon by remember { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var developerMode by remember {
+        mutableStateOf(DeveloperSettings.isDeveloperMode(context))
+    }
+    var autoSaveReports by remember {
+        mutableStateOf(DeveloperSettings.isAutoSaveReports(context))
+    }
+    var developerBusy by remember { mutableStateOf(false) }
+    var resultTitle by remember { mutableStateOf<String?>(null) }
+    var resultBody by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -150,6 +169,83 @@ fun AdvancedScreen(
                 onCheckedChange = { keepScreenOn = it },
             )
 
+            SectionHeader(stringResource(R.string.advanced_developer_section))
+            SwitchSetting(
+                title = stringResource(R.string.advanced_developer_mode),
+                subtitle = stringResource(R.string.advanced_developer_mode_body),
+                checked = developerMode,
+                onCheckedChange = {
+                    developerMode = it
+                    DeveloperSettings.setDeveloperMode(context, it)
+                },
+            )
+            if (developerMode) {
+                SwitchSetting(
+                    title = stringResource(R.string.advanced_auto_save),
+                    subtitle = stringResource(R.string.advanced_auto_save_body),
+                    checked = autoSaveReports,
+                    onCheckedChange = {
+                        autoSaveReports = it
+                        DeveloperSettings.setAutoSaveReports(context, it)
+                    },
+                )
+                NavSetting(
+                    title = stringResource(R.string.advanced_generate_report),
+                    subtitle = stringResource(R.string.advanced_generate_report_body),
+                    onClick = {
+                        if (developerBusy) return@NavSetting
+                        developerBusy = true
+                        val reportTitle = context.getString(R.string.advanced_report_title)
+                        scope.launch {
+                            val result = DiagnosticsReporter(context.applicationContext).generate()
+                            developerBusy = false
+                            resultTitle = reportTitle
+                            resultBody = when (result) {
+                                is DiagnosticsReporter.GenerateResult.Success -> {
+                                    context.getString(
+                                        R.string.advanced_report_saved,
+                                        result.markdownPath,
+                                        result.jsonPath,
+                                    )
+                                }
+
+                                is DiagnosticsReporter.GenerateResult.Failure -> {
+                                    context.getString(
+                                        R.string.advanced_report_failed,
+                                        result.message,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+                NavSetting(
+                    title = stringResource(R.string.advanced_run_self_checks),
+                    subtitle = stringResource(R.string.advanced_run_self_checks_body),
+                    onClick = {
+                        if (developerBusy) return@NavSetting
+                        developerBusy = true
+                        val checksTitle = context.getString(R.string.advanced_self_checks_title)
+                        scope.launch {
+                            val checks = DiagnosticsReporter(context.applicationContext).runSelfChecks()
+                            developerBusy = false
+                            resultTitle = checksTitle
+                            resultBody = checks.joinToString("\n\n") { check ->
+                                "${if (check.passed) "PASS" else "FAIL"} ${check.name}\n${check.detail}"
+                            }
+                        }
+                    },
+                )
+                if (developerBusy) {
+                    Text(
+                        text = stringResource(R.string.advanced_working),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Amber,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+            }
+
             Spacer(Modifier.height(28.dp))
             TextButton(
                 onClick = { confirmReset = true },
@@ -206,6 +302,10 @@ fun AdvancedScreen(
                         shareIntake = true
                         onlyCharging = false
                         keepScreenOn = false
+                        developerMode = false
+                        autoSaveReports = false
+                        DeveloperSettings.setDeveloperMode(context, false)
+                        DeveloperSettings.setAutoSaveReports(context, false)
                         confirmReset = false
                     },
                 ) {
@@ -215,6 +315,33 @@ fun AdvancedScreen(
             dismissButton = {
                 TextButton(onClick = { confirmReset = false }) {
                     Text("Cancel", color = PaperMuted)
+                }
+            },
+        )
+    }
+
+    val title = resultTitle
+    if (title != null) {
+        AlertDialog(
+            onDismissRequest = { resultTitle = null },
+            containerColor = SurfaceRaised,
+            title = { Text(title) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = resultBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Paper,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { resultTitle = null }) {
+                    Text("Close", color = Amber)
                 }
             },
         )
