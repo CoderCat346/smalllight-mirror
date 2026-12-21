@@ -23,7 +23,7 @@
     <string name="state_ready_title">About %1$s can be reclaimed</string>
     <string name="state_ready_empty_title">Nothing to reclaim right now</string>
     <string name="state_ready_body_shrink">%1$s could shrink.</string>
-    <string name="state_ready_body_none">No photo or video qualifies under %1$s right now.</string>
+    <string name="state_ready_body_none">No photo, PDF or video qualifies under %1$s right now.</string>
     <string name="state_ready_body_skipped">%1$d files skipped as too small, already efficient or unsupported.</string>
     <string name="state_ready_caption">Estimate only — nothing has been changed yet.</string>
     <string name="scan_again">Scan again</string>
@@ -33,14 +33,14 @@
         <item quantity="other">%d photos</item>
     </plurals>
 
+    <plurals name="pdfs_count">
+        <item quantity="one">%d PDF</item>
+        <item quantity="other">%d PDFs</item>
+    </plurals>
+
     <plurals name="videos_count">
         <item quantity="one">%d video</item>
         <item quantity="other">%d videos</item>
-    </plurals>
-
-    <plurals name="pdfs_pending">
-        <item quantity="one">%d PDF is waiting for PDF compression.</item>
-        <item quantity="other">%d PDFs are waiting for PDF compression.</item>
     </plurals>
 
     <string name="perm_dialog_title">Allow storage access</string>
@@ -51,18 +51,18 @@
     <string name="plan_dialog_title">Ready to compress?</string>
     <string name="plan_dialog_summary">Up to about %1$s could come back under %2$s. Biggest wins:</string>
     <string name="plan_dialog_more">…and %1$d more files.</string>
-    <string name="plan_dialog_empty">No photo or video qualifies under %1$s right now.</string>
-    <string name="plan_dialog_note">Only photos are compressed in this build. Videos and PDFs are not changed yet.</string>
-    <string name="plan_dialog_replace_warning">Original photos are replaced in place and cannot be restored. Make sure you do not need the originals at full quality.</string>
+    <string name="plan_dialog_empty">No photo, PDF or video qualifies under %1$s right now.</string>
+    <string name="plan_dialog_note">Only photos and PDFs are compressed in this build. Videos are not changed yet.</string>
+    <string name="plan_dialog_replace_warning">Original photos and PDFs are replaced in place and cannot be restored. Make sure you do not need the originals at full quality.</string>
     <string name="plan_dialog_idle_note">The phone gets warm while compressing. Keep it awake and leave it alone during the run; you can pause or cancel it.</string>
-    <string name="plan_dialog_confirm_photos">Compress %1$d photos</string>
-    <string name="plan_dialog_confirm_one">Compress 1 photo</string>
-    <string name="plan_dialog_none_now">No photos to compress right now</string>
+    <string name="plan_dialog_confirm_files">Compress %1$d files</string>
+    <string name="plan_dialog_confirm_one">Compress 1 file</string>
+    <string name="plan_dialog_none_now">No photos or PDFs to compress right now</string>
     <string name="close">Close</string>
 
     <string name="state_starting_title">Getting ready…</string>
-    <string name="state_starting_body">Scanning your library for photos to compress.</string>
-    <string name="state_running_title">Compressing photos…</string>
+    <string name="state_starting_body">Scanning your library for photos and PDFs to compress.</string>
+    <string name="state_running_title">Compressing files…</string>
     <string name="state_running_paused_user">Paused</string>
     <string name="state_running_paused_thermal">Paused — phone is warm</string>
     <string name="state_running_paused_thermal_body">Waiting for the phone to cool down. It resumes on its own.</string>
@@ -70,7 +70,7 @@
     <string name="state_running_paused_battery_body">Connect a charger, or charge to 15%, to continue.</string>
     <string name="state_running_progress">%1$d of %2$d files · %3$s saved</string>
     <string name="state_running_counts">%1$d compressed · %2$d skipped · %3$d failed</string>
-    <string name="state_running_note">Keep the phone idle while it runs. Each photo is checked before the original is replaced.</string>
+    <string name="state_running_note">Keep the phone idle while it runs. Each file is checked before the original is replaced.</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
     <string name="action_cancel">Cancel</string>
@@ -78,27 +78,27 @@
     <string name="summary_done_title">Compression finished</string>
     <string name="summary_cancelled_title">Compression cancelled</string>
     <string name="summary_stopped_title">Compression stopped</string>
-    <string name="summary_saved">Saved %1$s by compressing %2$d photos.</string>
-    <string name="summary_saved_one">Saved %1$s by compressing 1 photo.</string>
-    <string name="summary_saved_none">No photos were compressed.</string>
+    <string name="summary_saved">Saved %1$s by compressing %2$d files.</string>
+    <string name="summary_saved_one">Saved %1$s by compressing 1 file.</string>
+    <string name="summary_saved_none">No files were compressed.</string>
     <string name="summary_skipped_failed">%1$d skipped, %2$d failed. Failed files were left unchanged.</string>
     <string name="summary_warning">%1$d finished with a warning. %2$s</string>
-    <string name="summary_only_photos">Only photos were processed in this build. Videos and PDFs are unchanged.</string>
+    <string name="summary_only_photos">Only photos and PDFs were processed in this build. Videos are unchanged.</string>
 
     <string name="notif_channel_name">Compression progress</string>
-    <string name="notif_channel_desc">Shows progress and pause/cancel controls while photos are compressed.</string>
+    <string name="notif_channel_desc">Shows progress and pause/cancel controls while photos and PDFs are compressed.</string>
     <string name="notif_preparing">Preparing to compress</string>
-    <string name="notif_preparing_body">Scanning for photos…</string>
-    <string name="notif_compressing">Compressing photos</string>
+    <string name="notif_preparing_body">Scanning for photos and PDFs…</string>
+    <string name="notif_compressing">Compressing files</string>
     <string name="notif_paused_user">Paused</string>
     <string name="notif_paused_thermal">Paused — phone is warm</string>
     <string name="notif_paused_battery">Paused — battery is low</string>
     <string name="notif_progress">%1$d of %2$d · %3$s saved</string>
     <string name="notif_progress_paused">%1$d of %2$d · %3$s saved so far</string>
     <string name="notif_done_title">Freed %1$s</string>
-    <string name="notif_done_text">%1$d photos compressed, %2$d failed.</string>
+    <string name="notif_done_text">%1$d files compressed, %2$d failed.</string>
     <string name="notif_stopped_title">Compression stopped</string>
-    <string name="notif_stopped_text">%1$d photos compressed, %2$s freed.</string>
+    <string name="notif_stopped_text">%1$d files compressed, %2$s freed.</string>
 
     <string name="error_storage_access">Storage access is missing. Allow it and try again.</string>
     <string name="error_unexpected">Compression stopped unexpectedly.</string>
@@ -120,4 +120,40 @@
     <string name="coming_soon_title">Not in this build</string>
     <string name="coming_soon_body">This control is part of the planned feature set. The compression engine and its settings arrive in the next milestones.</string>
     <string name="ok">OK</string>
+
+    <!-- Big Light (ADR 0013) -->
+    <string name="biglight_title">Big Light</string>
+    <string name="biglight_subtitle">Restore detail in photos that were compressed too hard</string>
+    <string name="biglight_intro_title">For files you regret compressing</string>
+    <string name="biglight_intro_body">Pick the photos that look degraded. Big Light rebuilds detail on this phone and saves an enhanced copy — the original is never changed, and nothing is uploaded.</string>
+    <string name="biglight_honesty_note">Enhancement rebuilds detail that looks right; it cannot recover what the lossless original held. Most enhanced photos end up larger than the compressed file.</string>
+    <string name="biglight_choose">Choose photos</string>
+    <string name="biglight_clear">Clear</string>
+    <string name="biglight_picked_title">Selected (%1$d)</string>
+    <string name="biglight_start_one">Enhance 1 photo</string>
+    <string name="biglight_start_many">Enhance %1$d photos</string>
+    <string name="biglight_running_title">Enhancing photos…</string>
+    <string name="biglight_running_progress">%1$d of %2$d done</string>
+    <string name="biglight_running_paused_thermal">Paused — phone is warm</string>
+    <string name="biglight_running_paused_battery">Paused — battery is low</string>
+    <string name="biglight_running_note">Keep the phone idle while it runs. Each photo is enhanced in tiles and saved as a new file.</string>
+    <string name="biglight_done_title">Big Light finished</string>
+    <string name="biglight_done_some">%1$d photos enhanced, %2$d failed.</string>
+    <string name="biglight_done_one">1 photo enhanced, %2$d failed.</string>
+    <string name="biglight_done_none">No photos were enhanced.</string>
+    <string name="biglight_done_cancelled">Stopped before finishing. Enhanced copies already saved are kept.</string>
+    <string name="biglight_output_location">Enhanced copies are in Pictures/Small Light. Originals are unchanged.</string>
+    <string name="biglight_output_row">%1$s → %2$s</string>
+    <string name="biglight_restart">Enhance more</string>
+    <string name="biglight_close">Close</string>
+    <string name="biglight_perm_needed">Storage access is needed to save enhanced copies. Grant it on the Home screen first.</string>
+    <string name="biglight_empty_note">No photos selected yet. Only the files you pick are ever sent through Big Light.</string>
+    <string name="enhance_notif_channel_name">Big Light progress</string>
+    <string name="enhance_notif_channel_desc">Shows progress and a cancel button while photos are enhanced.</string>
+    <string name="enhance_notif_running">Enhancing photos</string>
+    <string name="enhance_notif_progress">%1$d of %2$d · %3$d enhanced</string>
+    <string name="enhance_notif_done_title">Enhanced %1$d photos</string>
+    <string name="enhance_notif_done_text">Saved %1$s of copies, %2$d failed.</string>
+    <string name="enhance_notif_stopped_title">Big Light stopped</string>
+    <string name="enhance_notif_stopped_text">%1$d photos were enhanced before stopping.</string>
 </resources>

@@ -23,8 +23,27 @@ class SavingsEstimator {
         return when (candidate.kind) {
             MediaKind.Image -> estimateImage(candidate, policy)
             MediaKind.Video -> estimateVideo(candidate, policy)
-            MediaKind.Pdf -> Decision.EstimatePending
+            MediaKind.Pdf -> estimatePdf(candidate, policy)
         }
+    }
+
+    /**
+     * PDFs can only shrink where embedded raster images dominate (ADR 0012).
+     * The preview cannot cheaply know that split, so it predicts a flat
+     * reduction by mode — deliberately below what scans usually reach — and
+     * the run reports the measured result. Text-only PDFs come back as
+     * `no_savings` rather than a fake win.
+     */
+    private fun estimatePdf(candidate: MediaCandidate, policy: Policy): Decision {
+        if (candidate.mimeType.lowercase() != PDF_MIME) {
+            return Decision.Skip(SkipReason.UnsupportedFormat)
+        }
+        val predictedReduction = when (policy.mode) {
+            CompressionMode.SpaceSaver -> PDF_REDUCTION_SPACE
+            CompressionMode.SuperSaver -> PDF_REDUCTION_SUPER
+        }
+        val after = (candidate.sizeBytes * (1.0 - predictedReduction)).toLong()
+        return decide(candidate.sizeBytes, after, policy)
     }
 
     private fun estimateImage(candidate: MediaCandidate, policy: Policy): Decision {
@@ -117,6 +136,9 @@ class SavingsEstimator {
 
     private companion object {
         const val LOSSLESS_BITS_PER_PIXEL = 1.2
+        const val PDF_MIME = "application/pdf"
+        const val PDF_REDUCTION_SPACE = 0.15
+        const val PDF_REDUCTION_SUPER = 0.30
 
         val SUPPORTED_VIDEO_MIMES = setOf(
             "video/mp4",

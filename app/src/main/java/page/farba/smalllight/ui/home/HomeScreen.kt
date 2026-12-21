@@ -647,8 +647,8 @@ private fun ReadySummary(
     onRescan: () -> Unit,
 ) {
     val photos = plan.eligibleCountOf(MediaKind.Image)
+    val pdfs = plan.eligibleCountOf(MediaKind.Pdf)
     val videos = plan.eligibleCountOf(MediaKind.Video)
-    val pendingPdfs = plan.pendingCountOf(MediaKind.Pdf)
     val modeName = stringResource(mode.labelRes())
 
     val title = if (plan.eligible.isNotEmpty()) {
@@ -661,9 +661,11 @@ private fun ReadySummary(
     }
 
     val photoText = pluralStringResource(R.plurals.photos_count, photos, photos)
+    val pdfText = pluralStringResource(R.plurals.pdfs_count, pdfs, pdfs)
     val videoText = pluralStringResource(R.plurals.videos_count, videos, videos)
     val shrinkable = listOfNotNull(
         photoText.takeIf { photos > 0 },
+        pdfText.takeIf { pdfs > 0 },
         videoText.takeIf { videos > 0 },
     ).joinToString(" and ")
 
@@ -677,12 +679,7 @@ private fun ReadySummary(
     } else {
         ""
     }
-    val pdfLine = if (pendingPdfs > 0) {
-        pluralStringResource(R.plurals.pdfs_pending, pendingPdfs, pendingPdfs)
-    } else {
-        ""
-    }
-    val body = listOf(shrinkLine, skippedLine, pdfLine)
+    val body = listOf(shrinkLine, skippedLine)
         .filter { it.isNotEmpty() }
         .joinToString(" ")
 
@@ -802,7 +799,8 @@ private fun PlanPreviewDialog(
 ) {
     val top = plan.topSavings(6)
     val photos = plan.eligibleCountOf(MediaKind.Image)
-    val pendingPdfs = plan.pendingCountOf(MediaKind.Pdf)
+    val pdfs = plan.eligibleCountOf(MediaKind.Pdf)
+    val workCount = photos + pdfs
     val modeName = stringResource(mode.labelRes())
 
     AlertDialog(
@@ -863,7 +861,7 @@ private fun PlanPreviewDialog(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    if (photos == 0) {
+                    if (workCount == 0) {
                         Text(
                             text = stringResource(R.string.plan_dialog_none_now),
                             style = MaterialTheme.typography.bodyMedium,
@@ -878,19 +876,6 @@ private fun PlanPreviewDialog(
                         color = Paper,
                     )
                     Spacer(Modifier.height(12.dp))
-                }
-
-                if (pendingPdfs > 0) {
-                    Text(
-                        text = pluralStringResource(
-                            R.plurals.pdfs_pending,
-                            pendingPdfs,
-                            pendingPdfs,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PaperMuted,
-                    )
-                    Spacer(Modifier.height(8.dp))
                 }
 
                 Text(
@@ -913,13 +898,13 @@ private fun PlanPreviewDialog(
             }
         },
         confirmButton = {
-            if (photos > 0) {
+            if (workCount > 0) {
                 TextButton(onClick = { onConfirm(mode) }) {
                     Text(
-                        text = if (photos == 1) {
+                        text = if (workCount == 1) {
                             stringResource(R.string.plan_dialog_confirm_one)
                         } else {
-                            stringResource(R.string.plan_dialog_confirm_photos, photos)
+                            stringResource(R.string.plan_dialog_confirm_files, workCount)
                         },
                         color = Amber,
                     )
@@ -931,7 +916,7 @@ private fun PlanPreviewDialog(
             }
         },
         dismissButton = {
-            if (photos > 0) {
+            if (workCount > 0) {
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.cancel), color = PaperMuted)
                 }

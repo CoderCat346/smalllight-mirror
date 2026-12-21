@@ -125,6 +125,71 @@ class MediaStoreReconciler(private val context: Context) {
         }
     }
 
+    /**
+     * Same-path PDF replacement: the document stays in the Files collection
+     * with its name, so only size, mtime and pending state change (ADR 0012).
+     */
+    fun reconcileDocument(
+        volume: String,
+        candidateId: Long?,
+        sourcePath: String,
+        outputBytes: Long,
+        modifiedSeconds: Long,
+    ): Result {
+        val resolver = context.contentResolver
+        val collection = documentsCollection(volume)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.SIZE, outputBytes)
+            put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedSeconds)
+            put(MediaStore.MediaColumns.MIME_TYPE, DOCUMENT_MIME)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+        }
+        val rowUri = candidateId?.let { ContentUris.withAppendedId(collection, it) }
+        val updated = try {
+            if (rowUri != null) resolver.update(rowUri, values, null, null) else 0
+        } catch (_: Exception) {
+            0
+        }
+        if (updated > 0) return Result(updated = true)
+
+        return try {
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(sourcePath),
+                arrayOf(DOCUMENT_MIME),
+                null,
+            )
+            Result(
+                updated = false,
+                warning = "MediaStore row was missing; asked the scanner to rebuild it",
+            )
+        } catch (_: Exception) {
+            Result(updated = false, warning = "MediaStore row could not be refreshed")
+        }
+    }
+
+    fun markPendingDocument(volume: String, candidateId: Long?, pending: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || candidateId == null) return
+        try {
+            val uri = ContentUris.withAppendedId(documentsCollection(volume), candidateId)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, if (pending) 1 else 0)
+            }
+            context.contentResolver.update(uri, values, null, null)
+        } catch (_: Exception) {
+            // Best effort; the atomic move is what keeps the file safe.
+        }
+    }
+
+    private fun documentsCollection(volume: String): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Files.getContentUri(volume)
+        } else {
+            MediaStore.Files.getContentUri("external")
+        }
+
     private fun rebuildRow(
         resolver: android.content.ContentResolver,
         old: OldRow?,
@@ -230,6 +295,7 @@ class MediaStoreReconciler(private val context: Context) {
 
     private companion object {
         const val outputMime = "image/webp"
+        const val DOCUMENT_MIME = "application/pdf"
 
         fun Cursor.stringOrNull(index: Int): String? =
             if (index >= 0 && !isNull(index)) getString(index) else null

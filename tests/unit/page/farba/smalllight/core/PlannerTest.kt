@@ -56,25 +56,26 @@ class PlannerTest {
             candidate(2, MediaKind.Image, 300 * 1024L),                     // too small
             candidate(3, MediaKind.Video, 150 * mb, 3840, 2160, 30_000),     // compress
             candidate(4, MediaKind.Video, 800 * 1024L, 640, 360, 10_000),   // already efficient
-            candidate(5, MediaKind.Pdf, 2 * mb),                              // pending
+            candidate(5, MediaKind.Pdf, 2 * mb),                              // compress (estimated)
             candidate(6, MediaKind.Image, 3 * mb, mime = "image/gif"),       // unsupported
         )
 
         val plan = planner.plan(candidates, policy)
 
         assertEquals(6, plan.scannedCount)
-        assertEquals(2, plan.eligible.size)
-        assertEquals(1, plan.pending.size)
+        assertEquals(3, plan.eligible.size)
+        assertEquals(0, plan.pending.size)
         assertEquals(3, plan.skipped.size)
 
         assertEquals(1, plan.eligibleCountOf(MediaKind.Image))
         assertEquals(1, plan.eligibleCountOf(MediaKind.Video))
-        assertEquals(1, plan.pendingCountOf(MediaKind.Pdf))
+        assertEquals(1, plan.eligibleCountOf(MediaKind.Pdf))
+        assertEquals(0, plan.pendingCountOf(MediaKind.Pdf))
         assertEquals(3, plan.scannedCountOf(MediaKind.Image))
         assertEquals(2, plan.scannedCountOf(MediaKind.Video))
         assertEquals(1, plan.scannedCountOf(MediaKind.Pdf))
 
-        val expectedSource = 4 * mb + 150 * mb
+        val expectedSource = 4 * mb + 150 * mb + 2 * mb
         assertEquals(expectedSource, plan.eligibleSourceBytes)
         assertEquals(
             candidates.sumOf { it.sizeBytes },

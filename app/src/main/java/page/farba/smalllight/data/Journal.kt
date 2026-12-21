@@ -232,7 +232,13 @@ class JournalRepository(context: Context) {
         val previous = dao.get(oldKey)
         val newKey = key(candidate.volume, targetPath)
         val fingerprint = try {
-            FileFingerprint.compute(targetFile)
+            // Hashing a large PDF would cost more than the journal saves; the
+            // path fast path still protects it (ADR 0012).
+            if (targetFile.length() <= MAX_FINGERPRINT_BYTES) {
+                FileFingerprint.compute(targetFile)
+            } else {
+                null
+            }
         } catch (_: Exception) {
             null
         }
@@ -404,6 +410,7 @@ class JournalRepository(context: Context) {
     }
 
     private companion object {
+        const val MAX_FINGERPRINT_BYTES = 64L * 1024L * 1024L
         const val STATUS_ENCODING = "encoding"
         const val STATUS_DONE = "done"
         const val STATUS_SKIPPED = "skipped"

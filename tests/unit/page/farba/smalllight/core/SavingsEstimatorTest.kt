@@ -253,7 +253,19 @@ class SavingsEstimatorTest {
     // ----- pdf -----
 
     @Test
-    fun `pdf is pending until the pdf engine can estimate it`() {
-        assertEquals(Decision.EstimatePending, estimator.estimate(pdf(), space))
+    fun `pdf is estimated conservatively by mode`() {
+        val candidate = pdf(10 * mb)
+        val spaceAfter = compress(estimator.estimate(candidate, space)).estimatedBytesAfter
+        val superAfter = compress(estimator.estimate(candidate, superPolicy)).estimatedBytesAfter
+
+        assertEquals((10 * mb * 0.85).toLong(), spaceAfter)
+        assertEquals((10 * mb * 0.70).toLong(), superAfter)
+        assertTrue(superAfter < spaceAfter)
+    }
+
+    @Test
+    fun `non-pdf mime in the pdf collection is skipped`() {
+        val wrong = pdf(10 * mb).copy(mimeType = "application/octet-stream")
+        assertEquals(SkipReason.UnsupportedFormat, skip(estimator.estimate(wrong, space)))
     }
 }

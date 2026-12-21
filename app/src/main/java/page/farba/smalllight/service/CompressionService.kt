@@ -38,6 +38,7 @@ import page.farba.smalllight.data.MediaStoreReconciler
 import page.farba.smalllight.data.MediaStoreScanner
 import page.farba.smalllight.data.StorageAccess
 import page.farba.smalllight.engine.ImageFileProcessor
+import page.farba.smalllight.engine.PdfFileProcessor
 import java.io.File
 
 /**
@@ -139,6 +140,7 @@ class CompressionService : Service() {
         val journal = JournalRepository(this)
         val reconciler = MediaStoreReconciler(this)
         val processor = ImageFileProcessor()
+        val pdfProcessor = PdfFileProcessor(applicationContext)
 
         // Recover any file a previous process death left mid-move (ADR 0005).
         journal.sweepInterrupted()
@@ -156,9 +158,11 @@ class CompressionService : Service() {
         val plan = withContext(Dispatchers.Default) {
             Planner().plan(scan.candidates, policy, handledPaths = handled)
         }
-        // This build compresses images only. Videos and PDFs are planned in
-        // the preview but left untouched until their engines land.
-        val work = plan.executionOrder().filter { it.candidate.kind == MediaKind.Image }
+        // Photos and PDFs are compressed; videos are still planned in the
+        // preview but left untouched until the video engine lands (ADR 0011, 0012).
+        val work = plan.executionOrder().filter {
+            it.candidate.kind == MediaKind.Image || it.candidate.kind == MediaKind.Pdf
+        }
         c.total = work.size
         publish(c)
 
@@ -208,6 +212,65 @@ class CompressionService : Service() {
                 c.processed++
                 publish(c)
                 continue
+            }
+
+            when (candidate.kind) {
+                MediaKind.Pdf -> {
+                    journal.beginEncoding(candidate, policy, source.absolutePath)
+                    reconciler.markPendingDocument(candidate.volume, candidate.id, true)
+                    val hooks = object : PdfFileProcessor.ReplaceHooks {
+                        override fun afterReplace(source: File, target: File, replaced: Boolean) {
+                            reconciler.markPendingDocument(candidate.volume, candidate.id, false)
+                        }
+                    }
+                    when (val result = pdfProcessor.process(source, policy, hooks)) {
+                        is PdfFileProcessor.Result.Compressed -> {
+                            journal.recordCompressed(
+                                candidate,
+                                policy,
+                                result.source.absolutePath,
+                                result.outputBytes,
+                            )
+                            val reconciled = reconciler.reconcileDocument(
+                                volume = candidate.volume,
+                                candidateId = candidate.id,
+                                sourcePath = candidate.path,
+                                outputBytes = result.outputBytes,
+                                modifiedSeconds = result.source.lastModified() / 1000L,
+                            )
+                            c.compressed++
+                            c.bytesSaved += (result.sourceBytes - result.outputBytes).coerceAtLeast(0L)
+                            if (reconciled.warning != null) {
+                                c.warnings++
+                                c.lastWarning = reconciled.warning
+                            }
+                        }
+
+                        is PdfFileProcessor.Result.Skipped -> {
+                            journal.recordSkipped(candidate, policy, result.code, result.message)
+                            c.skipped++
+                        }
+
+                        is PdfFileProcessor.Result.Failed -> {
+                            journal.recordFailed(candidate, policy, result.code, result.message)
+                            c.failed++
+                            if (c.lastWarning == null) c.lastWarning = result.message
+                        }
+                    }
+                    c.processed++
+                    publish(c)
+                    continue
+                }
+
+                MediaKind.Image -> Unit
+
+                else -> {
+                    // Video and anything else is not part of this build's run.
+                    c.skipped++
+                    c.processed++
+                    publish(c)
+                    continue
+                }
             }
 
             val target = ImageFileProcessor.targetFor(source)

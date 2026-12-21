@@ -6,9 +6,6 @@ import page.farba.smalllight.core.PathPolicy
 import page.farba.smalllight.core.Policy
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * Full per-file image pipeline (ADR 0005):
@@ -216,23 +213,8 @@ class ImageFileProcessor(
         }
     }
 
-    private fun atomicMove(from: File, to: File, replace: Boolean) {
-        val options = if (replace) {
-            arrayOf(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } else {
-            arrayOf(StandardCopyOption.ATOMIC_MOVE)
-        }
-        try {
-            Files.move(from.toPath(), to.toPath(), *options)
-        } catch (_: AtomicMoveNotSupportedException) {
-            val fallback = if (replace) {
-                arrayOf(StandardCopyOption.REPLACE_EXISTING)
-            } else {
-                emptyArray()
-            }
-            Files.move(from.toPath(), to.toPath(), *fallback)
-        }
-    }
+    private fun atomicMove(from: File, to: File, replace: Boolean) =
+        AtomicFiles.move(from, to, replace)
 
     companion object {
         /** Resolves the output path for an image, avoiding collisions. */
