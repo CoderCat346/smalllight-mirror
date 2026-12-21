@@ -73,6 +73,9 @@ interface JournalDao {
     @Query("DELETE FROM journal WHERE key = :key")
     suspend fun deleteKey(key: String)
 
+    @Query("DELETE FROM journal WHERE key = :key OR path = :path OR targetPath = :path")
+    suspend fun deleteForPath(key: String, path: String): Int
+
     @Transaction
     suspend fun moveRow(oldKey: String, newRow: JournalEntity) {
         deleteKey(oldKey)
@@ -402,6 +405,14 @@ class JournalRepository(context: Context) {
             }
         }
         SweepResult(cleaned, completed)
+    }
+
+    /**
+     * Drop journal state that pointed at a duplicate copy removed by the
+     * opt-in duplicate pass (ADR 0015). Rows for surviving files are kept.
+     */
+    suspend fun removePath(volume: String, path: String) = withContext(Dispatchers.IO) {
+        dao.deleteForPath(key(volume, path), path)
     }
 
     private fun mtimeSeconds(candidate: MediaCandidate): Long {

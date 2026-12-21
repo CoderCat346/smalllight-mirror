@@ -92,6 +92,12 @@ import page.farba.smalllight.ui.theme.PaperMuted
 import page.farba.smalllight.ui.theme.Surface
 import page.farba.smalllight.ui.theme.SurfaceRaised
 
+private data class PendingStart(
+    val mode: CompressionMode,
+    val removeDuplicates: Boolean,
+    val writeDuplicateMap: Boolean,
+)
+
 @Composable
 fun HomeScreen(
     onOpen: (Screen) -> Unit,
@@ -100,6 +106,7 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mode by viewModel.mode.collectAsStateWithLifecycle()
     val runState by viewModel.runState.collectAsStateWithLifecycle()
+    val duplicateState by viewModel.duplicateState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val runBusy = runState is RunState.Starting || runState is RunState.Running
@@ -108,7 +115,7 @@ fun HomeScreen(
     var pendingSuper by remember { mutableStateOf(false) }
     var showPermissionExplainer by remember { mutableStateOf(false) }
     var showPlanPreview by remember { mutableStateOf(false) }
-    var pendingNotificationMode by remember { mutableStateOf<CompressionMode?>(null) }
+    var pendingStart by remember { mutableStateOf<PendingStart?>(null) }
 
     val settingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -121,12 +128,18 @@ fun HomeScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {
-        val pending = pendingNotificationMode
-        pendingNotificationMode = null
-        if (pending != null) viewModel.startCompression(pending)
+        val pending = pendingStart
+        pendingStart = null
+        if (pending != null) {
+            viewModel.startCompression(
+                pending.mode,
+                pending.removeDuplicates,
+                pending.writeDuplicateMap,
+            )
+        }
     }
 
-    val startConfirmed: (CompressionMode) -> Unit = { selected ->
+    val startConfirmed: (CompressionMode, Boolean, Boolean) -> Unit = { selected, removeDuplicates, writeDuplicateMap ->
         showPlanPreview = false
         val needsNotificationPermission =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -135,10 +148,10 @@ fun HomeScreen(
                     Manifest.permission.POST_NOTIFICATIONS,
                 ) != PackageManager.PERMISSION_GRANTED
         if (needsNotificationPermission) {
-            pendingNotificationMode = selected
+            pendingStart = PendingStart(selected, removeDuplicates, writeDuplicateMap)
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            viewModel.startCompression(selected)
+            viewModel.startCompression(selected, removeDuplicates, writeDuplicateMap)
         }
     }
 
@@ -322,7 +335,12 @@ fun HomeScreen(
         PlanPreviewDialog(
             plan = ready.plan,
             mode = mode,
-            onDismiss = { showPlanPreview = false },
+            duplicateState = duplicateState,
+            onDuplicateToggle = viewModel::setDuplicateCheckEnabled,
+            onDismiss = {
+                showPlanPreview = false
+                viewModel.clearDuplicateScan()
+            },
             onConfirm = startConfirmed,
         )
     }
@@ -592,6 +610,18 @@ private fun RunProgressContent(
             color = PaperMuted,
         )
     }
+    if (progress.duplicatesRemoved > 0) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(
+                R.string.state_running_duplicates,
+                progress.duplicatesRemoved,
+                SizeFormat.format(progress.duplicateBytesFreed),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = PaperMuted,
+        )
+    }
     Spacer(Modifier.height(8.dp))
     Text(
         text = stringResource(R.string.state_running_note),
@@ -794,14 +824,30 @@ private fun SuperWarningDialog(
 private fun PlanPreviewDialog(
     plan: Plan,
     mode: CompressionMode,
+    duplicateState: DuplicateUiState,
+    onDuplicateToggle: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (CompressionMode) -> Unit,
+    onConfirm: (CompressionMode, Boolean, Boolean) -> Unit,
 ) {
+    var removeDuplicates by remember { mutableStateOf(false) }
+    var writeMap by remember { mutableStateOf(false) }
+    val toggleDuplicates: (Boolean) -> Unit = { enabled ->
+        removeDuplicates = enabled
+        if (!enabled) writeMap = false
+        onDuplicateToggle(enabled)
+    }
+
     val top = plan.topSavings(6)
     val photos = plan.eligibleCountOf(MediaKind.Image)
     val pdfs = plan.eligibleCountOf(MediaKind.Pdf)
     val workCount = photos + pdfs
     val modeName = stringResource(mode.labelRes())
+    val duplicateScan = (duplicateState as? DuplicateUiState.Ready)?.scan
+    val duplicateCopies = duplicateScan?.copies ?: 0
+    val duplicateReady = !removeDuplicates || duplicateState is DuplicateUiState.Ready
+    val scanFailed = removeDuplicates && duplicateState is DuplicateUiState.Failed
+    val actionable = workCount > 0 || (removeDuplicates && duplicateCopies > 0)
+    val confirmEnabled = actionable && duplicateReady
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -810,7 +856,7 @@ private fun PlanPreviewDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 if (plan.eligible.isNotEmpty()) {
@@ -879,6 +925,178 @@ private fun PlanPreviewDialog(
                 }
 
                 Text(
+                    text = stringResource(R.string.plan_dialog_duplicates_heading),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Paper,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { toggleDuplicates(!removeDuplicates) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Checkbox(
+                        checked = removeDuplicates,
+                        onCheckedChange = { toggleDuplicates(it) },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.plan_dialog_duplicates_remove),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Paper,
+                        )
+                        Text(
+                            text = stringResource(R.string.plan_dialog_duplicates_remove_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PaperMuted,
+                        )
+                    }
+                }
+                if (removeDuplicates) {
+                    Spacer(Modifier.height(4.dp))
+                    when (duplicateState) {
+                        DuplicateUiState.Idle, is DuplicateUiState.Scanning -> {
+                            val scanning = duplicateState as? DuplicateUiState.Scanning
+                            if (scanning != null && scanning.total > 0) {
+                                LinearProgressIndicator(
+                                    progress = {
+                                        (scanning.checked.toFloat() / scanning.total.toFloat())
+                                            .coerceIn(0f, 1f)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = Amber,
+                                    trackColor = SurfaceRaised,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(
+                                        R.string.plan_dialog_duplicates_scanning_progress,
+                                        scanning.checked,
+                                        scanning.total,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PaperMuted,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = Amber,
+                                    trackColor = SurfaceRaised,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.plan_dialog_duplicates_scanning),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PaperMuted,
+                                )
+                            }
+                        }
+
+                        is DuplicateUiState.Failed -> {
+                            Text(
+                                text = stringResource(
+                                    R.string.plan_dialog_duplicates_failed,
+                                    duplicateState.message,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Danger,
+                            )
+                        }
+
+                        is DuplicateUiState.Ready -> {
+                            val scan = duplicateState.scan
+                            if (scan.groups.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.plan_dialog_duplicates_none),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PaperMuted,
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(
+                                        R.string.plan_dialog_duplicates_found,
+                                        scan.copies,
+                                        SizeFormat.format(scan.bytes),
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Amber,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                scan.groups.take(4).forEach { group ->
+                                    Text(
+                                        text = stringResource(
+                                            R.string.plan_dialog_duplicates_keep,
+                                            group.kept.path,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PaperMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (scan.groups.size > 4) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.plan_dialog_duplicates_more,
+                                            scan.groups.size - 4,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PaperMuted,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = removeDuplicates) {
+                            if (removeDuplicates) writeMap = !writeMap
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Checkbox(
+                        checked = removeDuplicates && writeMap,
+                        onCheckedChange = { if (removeDuplicates) writeMap = it },
+                        enabled = removeDuplicates,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.plan_dialog_map),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (removeDuplicates) Paper else PaperMuted,
+                        )
+                        Text(
+                            text = stringResource(R.string.plan_dialog_map_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PaperMuted,
+                        )
+                    }
+                }
+
+                if (removeDuplicates && duplicateCopies > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.plan_dialog_duplicates_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Danger,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
                     text = stringResource(R.string.plan_dialog_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = PaperMuted,
@@ -898,15 +1116,37 @@ private fun PlanPreviewDialog(
             }
         },
         confirmButton = {
-            if (workCount > 0) {
-                TextButton(onClick = { onConfirm(mode) }) {
+            if (actionable) {
+                val label = when {
+                    workCount > 0 && removeDuplicates && duplicateCopies > 0 -> {
+                        stringResource(
+                            R.string.plan_dialog_confirm_mixed,
+                            workCount,
+                            duplicateCopies,
+                        )
+                    }
+
+                    workCount == 1 && !removeDuplicates -> {
+                        stringResource(R.string.plan_dialog_confirm_one)
+                    }
+
+                    workCount > 0 -> {
+                        stringResource(R.string.plan_dialog_confirm_files, workCount)
+                    }
+
+                    else -> {
+                        stringResource(R.string.plan_dialog_confirm_duplicates, duplicateCopies)
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        onConfirm(mode, removeDuplicates, removeDuplicates && writeMap)
+                    },
+                    enabled = confirmEnabled,
+                ) {
                     Text(
-                        text = if (workCount == 1) {
-                            stringResource(R.string.plan_dialog_confirm_one)
-                        } else {
-                            stringResource(R.string.plan_dialog_confirm_files, workCount)
-                        },
-                        color = Amber,
+                        text = label,
+                        color = if (confirmEnabled) Amber else PaperMuted,
                     )
                 }
             } else {
@@ -916,7 +1156,7 @@ private fun PlanPreviewDialog(
             }
         },
         dismissButton = {
-            if (workCount > 0) {
+            if (actionable) {
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.cancel), color = PaperMuted)
                 }
@@ -967,6 +1207,27 @@ private fun RunSummaryDialog(
                         text = stringResource(R.string.summary_saved_none),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Paper,
+                    )
+                }
+                if (state.duplicatesRemoved > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.summary_duplicates,
+                            state.duplicatesRemoved,
+                            SizeFormat.format(state.duplicateBytesFreed),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Paper,
+                    )
+                }
+                val mapPath = state.duplicateMapPath
+                if (mapPath != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.summary_duplicate_map, mapPath),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PaperMuted,
                     )
                 }
                 if (state.skipped > 0 || state.failed > 0) {

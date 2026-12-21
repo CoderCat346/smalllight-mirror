@@ -48,7 +48,22 @@
     <string name="perm_dialog_allow">Allow</string>
     <string name="perm_dialog_dismiss">Not now</string>
 
-    <string name="plan_dialog_title">Ready to compress?</string>
+    <string name="plan_dialog_title">Ready to free up space?</string>
+    <string name="plan_dialog_duplicates_heading">Duplicate copies</string>
+    <string name="plan_dialog_duplicates_remove">Remove exact duplicate copies</string>
+    <string name="plan_dialog_duplicates_remove_body">Deletes byte-for-byte copies of photos, videos and PDFs, keeping one copy. This cannot be undone.</string>
+    <string name="plan_dialog_duplicates_scanning">Checking for duplicate copies…</string>
+    <string name="plan_dialog_duplicates_scanning_progress">Checking for duplicate copies… %1$d of %2$d</string>
+    <string name="plan_dialog_duplicates_found">%1$d exact duplicate copies can be removed, freeing %2$s.</string>
+    <string name="plan_dialog_duplicates_none">No exact duplicate copies found.</string>
+    <string name="plan_dialog_duplicates_failed">Could not check duplicates: %1$s</string>
+    <string name="plan_dialog_duplicates_keep">Keep %1$s</string>
+    <string name="plan_dialog_duplicates_more">…and %1$d more duplicate groups.</string>
+    <string name="plan_dialog_map">Save a list of removed locations (.txt)</string>
+    <string name="plan_dialog_map_body">Writes Documents/Small Light/duplicate-map-….txt with each kept path and every removed path. If it cannot be written, duplicates are left alone.</string>
+    <string name="plan_dialog_duplicates_warning">Removed duplicate copies cannot be restored.</string>
+    <string name="plan_dialog_confirm_duplicates">Remove %1$d duplicate copies</string>
+    <string name="plan_dialog_confirm_mixed">Compress %1$d and remove %2$d copies</string>
     <string name="plan_dialog_summary">Up to about %1$s could come back under %2$s. Biggest wins:</string>
     <string name="plan_dialog_more">…and %1$d more files.</string>
     <string name="plan_dialog_empty">No photo, PDF or video qualifies under %1$s right now.</string>
@@ -70,6 +85,7 @@
     <string name="state_running_paused_battery_body">Connect a charger, or charge to 15%, to continue.</string>
     <string name="state_running_progress">%1$d of %2$d files · %3$s saved</string>
     <string name="state_running_counts">%1$d compressed · %2$d skipped · %3$d failed</string>
+    <string name="state_running_duplicates">%1$d duplicate copies removed · %2$s freed</string>
     <string name="state_running_note">Keep the phone idle while it runs. Each file is checked before the original is replaced.</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
@@ -84,6 +100,22 @@
     <string name="summary_skipped_failed">%1$d skipped, %2$d failed. Failed files were left unchanged.</string>
     <string name="summary_warning">%1$d finished with a warning. %2$s</string>
     <string name="summary_only_photos">Only photos and PDFs were processed in this build. Videos are unchanged.</string>
+    <string name="summary_duplicates">Removed %1$d duplicate copies and freed %2$s.</string>
+    <string name="summary_duplicate_map">Duplicate map saved to %1$s</string>
+    <string name="advanced_developer_section">Developer</string>
+    <string name="advanced_developer_mode">Developer mode</string>
+    <string name="advanced_developer_mode_body">Show local diagnostics tools. Off by default; nothing is uploaded.</string>
+    <string name="advanced_auto_save">Auto-save report after each run</string>
+    <string name="advanced_auto_save_body">Write the .md and .json report after every compression or Big Light run to Documents/Small Light/reports/.</string>
+    <string name="advanced_generate_report">Generate diagnostics report</string>
+    <string name="advanced_generate_report_body">Write a .md and .json snapshot to Documents/Small Light/reports/.</string>
+    <string name="advanced_run_self_checks">Run self-checks</string>
+    <string name="advanced_run_self_checks_body">Check storage access, the bundled Big Light model, the output folder and core invariants.</string>
+    <string name="advanced_working">Working…</string>
+    <string name="advanced_report_saved">Report saved:\n%1$s\n%2$s</string>
+    <string name="advanced_report_failed">Could not write report: %1$s</string>
+    <string name="advanced_self_checks_title">Self-checks</string>
+    <string name="advanced_report_title">Diagnostics report</string>
 
     <string name="notif_channel_name">Compression progress</string>
     <string name="notif_channel_desc">Shows progress and pause/cancel controls while photos and PDFs are compressed.</string>
@@ -97,6 +129,7 @@
     <string name="notif_progress_paused">%1$d of %2$d · %3$s saved so far</string>
     <string name="notif_done_title">Freed %1$s</string>
     <string name="notif_done_text">%1$d files compressed, %2$d failed.</string>
+    <string name="notif_done_text_duplicates">%1$d compressed, %2$d duplicate copies removed, %3$d failed.</string>
     <string name="notif_stopped_title">Compression stopped</string>
     <string name="notif_stopped_text">%1$d files compressed, %2$s freed.</string>
 

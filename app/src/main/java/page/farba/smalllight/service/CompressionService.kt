@@ -27,13 +27,27 @@ import kotlinx.coroutines.withContext
 import page.farba.smalllight.MainActivity
 import page.farba.smalllight.R
 import page.farba.smalllight.core.CompressionMode
+import page.farba.smalllight.core.Decision
+import page.farba.smalllight.core.DuplicateFinder
+import page.farba.smalllight.core.DuplicateGroup
+import page.farba.smalllight.core.DuplicateGroupReport
+import page.farba.smalllight.core.DuplicateMap
+import page.farba.smalllight.core.DuplicateMapEntry
 import page.farba.smalllight.core.ErrorCode
+import page.farba.smalllight.core.FileFingerprint
+import page.farba.smalllight.core.FileOutcomeReport
+import page.farba.smalllight.core.MediaCandidate
 import page.farba.smalllight.core.MediaKind
 import page.farba.smalllight.core.Planner
 import page.farba.smalllight.core.Policy
+import page.farba.smalllight.core.RunFlagsReport
 import page.farba.smalllight.core.RunGuards
+import page.farba.smalllight.core.RunTotalsReport
 import page.farba.smalllight.core.SizeFormat
+import page.farba.smalllight.data.DiagnosticsRecorder
+import page.farba.smalllight.data.DiagnosticsReporter
 import page.farba.smalllight.data.JournalRepository
+import page.farba.smalllight.data.LocalFiles
 import page.farba.smalllight.data.MediaStoreReconciler
 import page.farba.smalllight.data.MediaStoreScanner
 import page.farba.smalllight.data.StorageAccess
@@ -90,9 +104,15 @@ class CompressionService : Service() {
                     return START_NOT_STICKY
                 }
                 if (runJob?.isActive == true) return START_NOT_STICKY
-                CompressionRunManager.ensureStarting(mode)
+                val removeDuplicates = intent.getBooleanExtra(EXTRA_REMOVE_DUPLICATES, false)
+                val writeMap = intent.getBooleanExtra(EXTRA_WRITE_DUPLICATE_MAP, false)
+                val options = CompressionOptions(
+                    removeDuplicates = removeDuplicates,
+                    writeDuplicateMap = removeDuplicates && writeMap,
+                )
+                CompressionRunManager.ensureStarting(mode, options)
                 startForeground(NOTIFICATION_ID, buildNotification(CompressionRunManager.state.value))
-                runJob = scope.launch { execute(mode) }
+                runJob = scope.launch { execute(mode, options) }
             }
 
             else -> stopSelf()
@@ -100,21 +120,56 @@ class CompressionService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun execute(mode: CompressionMode) {
-        val counters = RunCounters(mode)
+    private suspend fun execute(mode: CompressionMode, options: CompressionOptions) {
+        val counters = RunCounters(mode, options)
+        val diagnosticsId = DiagnosticsRecorder.startRun(
+            kind = RUN_KIND,
+            mode = mode,
+            flags = RunFlagsReport(options.removeDuplicates, options.writeDuplicateMap),
+        )
+        counters.diagnosticsId = diagnosticsId
+        DiagnosticsRecorder.addEvent(
+            diagnosticsId,
+            "run_started",
+            "mode=${mode.name} removeDuplicates=${options.removeDuplicates} " +
+                "writeDuplicateMap=${options.writeDuplicateMap}",
+        )
         var errorMessage: String? = null
         try {
             try {
                 errorMessage = runWork(counters)
             } catch (e: CancellationException) {
+                DiagnosticsRecorder.addEvent(diagnosticsId, "run_cancelled", "coroutine cancelled")
+                DiagnosticsRecorder.finishRun(
+                    diagnosticsId,
+                    counters.toReportTotals(),
+                    cancelled = true,
+                    errorMessage = null,
+                )
                 throw e
-            } catch (_: SecurityException) {
+            } catch (e: SecurityException) {
                 errorMessage = getString(R.string.error_storage_access)
+                DiagnosticsRecorder.recordRunException(diagnosticsId, "compression_run", e)
             } catch (e: Exception) {
                 errorMessage = e.message ?: getString(R.string.error_unexpected)
+                DiagnosticsRecorder.recordRunException(diagnosticsId, "compression_run", e)
             }
 
             val wasCancelled = counters.cancelled || CompressionRunManager.isCancelRequested
+            DiagnosticsRecorder.addEvent(
+                diagnosticsId,
+                "run_finished",
+                "cancelled=$wasCancelled compressed=${counters.compressed} " +
+                    "skipped=${counters.skipped} failed=${counters.failed} " +
+                    "bytesSaved=${counters.bytesSaved} duplicatesRemoved=${counters.duplicatesRemoved} " +
+                    "duplicateBytesFreed=${counters.duplicateBytesFreed}",
+            )
+            DiagnosticsRecorder.finishRun(
+                diagnosticsId,
+                counters.toReportTotals(),
+                cancelled = wasCancelled,
+                errorMessage = errorMessage,
+            )
             CompressionRunManager.finish(
                 mode = mode,
                 total = counters.total,
@@ -126,7 +181,13 @@ class CompressionService : Service() {
                 warnings = counters.warnings,
                 lastWarning = counters.lastWarning,
                 errorMessage = errorMessage,
+                duplicatesRemoved = counters.duplicatesRemoved,
+                duplicateBytesFreed = counters.duplicateBytesFreed,
+                duplicateMapPath = counters.duplicateMapPath,
             )
+            if (!wasCancelled || errorMessage == null) {
+                DiagnosticsReporter.autoSaveIfEnabled(this)
+            }
             postCompletionNotification(counters, wasCancelled, errorMessage)
         } finally {
             stopForegroundCompat()
@@ -158,12 +219,29 @@ class CompressionService : Service() {
         val plan = withContext(Dispatchers.Default) {
             Planner().plan(scan.candidates, policy, handledPaths = handled)
         }
+        DiagnosticsRecorder.recordPlan(plan, c.mode)
+
+        // ADR 0015: opt-in exact-duplicate cleanup runs before compression so
+        // deleted copies never become compression work.
+        var removedPaths = emptySet<String>()
+        if (c.options.removeDuplicates) {
+            removedPaths = runDuplicatePass(c, scan.candidates, journal, reconciler)
+            if (c.cancelled) return null
+        }
+
         // Photos and PDFs are compressed; videos are still planned in the
         // preview but left untouched until the video engine lands (ADR 0011, 0012).
-        val work = plan.executionOrder().filter {
-            it.candidate.kind == MediaKind.Image || it.candidate.kind == MediaKind.Pdf
+        val orderedWork = plan.executionOrder()
+        val work = orderedWork.filter {
+            (it.candidate.kind == MediaKind.Image || it.candidate.kind == MediaKind.Pdf) &&
+                it.candidate.path !in removedPaths
         }
-        c.total = work.size
+        c.total = c.processed + work.size
+        DiagnosticsRecorder.addEvent(
+            c.diagnosticsId,
+            "compression_started",
+            "files=${work.size} skippedRemoved=${orderedWork.size - work.size}",
+        )
         publish(c)
 
         for (item in work) {
@@ -172,6 +250,7 @@ class CompressionService : Service() {
                 break
             }
             val candidate = item.candidate
+            val estimatedAfter = (item.decision as? Decision.Compress)?.estimatedBytesAfter
             c.currentName = candidate.displayName
             if (!waitWhilePaused(c)) {
                 c.cancelled = true
@@ -180,6 +259,19 @@ class CompressionService : Service() {
 
             val source = File(candidate.path)
             if (journal.findHandled(candidate, policy, source) != null) {
+                DiagnosticsRecorder.recordFile(
+                    c.diagnosticsId,
+                    FileOutcomeReport(
+                        path = candidate.path,
+                        displayName = candidate.displayName,
+                        kind = candidate.kind.name,
+                        outcome = "skipped",
+                        sourceBytes = candidate.sizeBytes,
+                        estimatedBytesAfter = estimatedAfter,
+                        errorCode = "already_handled",
+                        errorMessage = "Already handled under this policy",
+                    ),
+                )
                 c.skipped++
                 c.processed++
                 publish(c)
@@ -191,6 +283,19 @@ class CompressionService : Service() {
                     policy,
                     ErrorCode.MissingSource,
                     "File is no longer there",
+                )
+                DiagnosticsRecorder.recordFile(
+                    c.diagnosticsId,
+                    FileOutcomeReport(
+                        path = candidate.path,
+                        displayName = candidate.displayName,
+                        kind = candidate.kind.name,
+                        outcome = "skipped",
+                        sourceBytes = candidate.sizeBytes,
+                        estimatedBytesAfter = estimatedAfter,
+                        errorCode = ErrorCode.MissingSource.wire,
+                        errorMessage = "File is no longer there",
+                    ),
                 )
                 c.skipped++
                 c.processed++
@@ -207,6 +312,19 @@ class CompressionService : Service() {
                     policy,
                     ErrorCode.SourceChanged,
                     "File changed after the scan",
+                )
+                DiagnosticsRecorder.recordFile(
+                    c.diagnosticsId,
+                    FileOutcomeReport(
+                        path = candidate.path,
+                        displayName = candidate.displayName,
+                        kind = candidate.kind.name,
+                        outcome = "skipped",
+                        sourceBytes = candidate.sizeBytes,
+                        estimatedBytesAfter = estimatedAfter,
+                        errorCode = ErrorCode.SourceChanged.wire,
+                        errorMessage = "File changed after the scan",
+                    ),
                 )
                 c.skipped++
                 c.processed++
@@ -244,17 +362,57 @@ class CompressionService : Service() {
                                 c.warnings++
                                 c.lastWarning = reconciled.warning
                             }
+                            DiagnosticsRecorder.recordFile(
+                                c.diagnosticsId,
+                                FileOutcomeReport(
+                                    path = candidate.path,
+                                    displayName = candidate.displayName,
+                                    kind = candidate.kind.name,
+                                    outcome = "compressed",
+                                    sourceBytes = result.sourceBytes,
+                                    outputBytes = result.outputBytes,
+                                    estimatedBytesAfter = estimatedAfter,
+                                    verification = "pdf_renderer_verified",
+                                    mediaStoreWarning = reconciled.warning,
+                                ),
+                            )
                         }
 
                         is PdfFileProcessor.Result.Skipped -> {
                             journal.recordSkipped(candidate, policy, result.code, result.message)
                             c.skipped++
+                            DiagnosticsRecorder.recordFile(
+                                c.diagnosticsId,
+                                FileOutcomeReport(
+                                    path = candidate.path,
+                                    displayName = candidate.displayName,
+                                    kind = candidate.kind.name,
+                                    outcome = "skipped",
+                                    sourceBytes = result.sourceBytes,
+                                    estimatedBytesAfter = estimatedAfter,
+                                    errorCode = result.code.wire,
+                                    errorMessage = result.message,
+                                ),
+                            )
                         }
 
                         is PdfFileProcessor.Result.Failed -> {
                             journal.recordFailed(candidate, policy, result.code, result.message)
                             c.failed++
                             if (c.lastWarning == null) c.lastWarning = result.message
+                            DiagnosticsRecorder.recordFile(
+                                c.diagnosticsId,
+                                FileOutcomeReport(
+                                    path = candidate.path,
+                                    displayName = candidate.displayName,
+                                    kind = candidate.kind.name,
+                                    outcome = "failed",
+                                    sourceBytes = result.sourceBytes,
+                                    estimatedBytesAfter = estimatedAfter,
+                                    errorCode = result.code.wire,
+                                    errorMessage = result.message,
+                                ),
+                            )
                         }
                     }
                     c.processed++
@@ -315,22 +473,380 @@ class CompressionService : Service() {
                         c.warnings++
                         c.lastWarning = warning
                     }
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = candidate.path,
+                            displayName = candidate.displayName,
+                            kind = candidate.kind.name,
+                            outcome = "compressed",
+                            sourceBytes = result.sourceBytes,
+                            outputBytes = result.outputBytes,
+                            estimatedBytesAfter = estimatedAfter,
+                            warning = result.warning,
+                            verification = "image_decoded_and_size_checked",
+                            mediaStoreWarning = reconciled.warning,
+                        ),
+                    )
                 }
 
                 is ImageFileProcessor.Result.Skipped -> {
                     journal.recordSkipped(candidate, policy, result.code, result.message)
                     c.skipped++
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = candidate.path,
+                            displayName = candidate.displayName,
+                            kind = candidate.kind.name,
+                            outcome = "skipped",
+                            sourceBytes = result.sourceBytes,
+                            estimatedBytesAfter = estimatedAfter,
+                            errorCode = result.code.wire,
+                            errorMessage = result.message,
+                        ),
+                    )
                 }
 
                 is ImageFileProcessor.Result.Failed -> {
                     journal.recordFailed(candidate, policy, result.code, result.message)
                     c.failed++
                     if (c.lastWarning == null) c.lastWarning = result.message
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = candidate.path,
+                            displayName = candidate.displayName,
+                            kind = candidate.kind.name,
+                            outcome = "failed",
+                            sourceBytes = result.sourceBytes,
+                            estimatedBytesAfter = estimatedAfter,
+                            errorCode = result.code.wire,
+                            errorMessage = result.message,
+                        ),
+                    )
                 }
             }
             c.processed++
             publish(c)
         }
+        return null
+    }
+
+    /**
+     * Removes verified duplicate copies before compression and optionally
+     * maintains the `.txt` map under `Documents/Small Light/` (ADR 0015).
+     * Deletion is refused when a requested map cannot be written; each copy is
+     * re-verified (size, mtime, full SHA-256) immediately before removal.
+     */
+    private suspend fun runDuplicatePass(
+        c: RunCounters,
+        candidates: List<MediaCandidate>,
+        journal: JournalRepository,
+        reconciler: MediaStoreReconciler,
+    ): Set<String> {
+        DiagnosticsRecorder.addEvent(
+            c.diagnosticsId,
+            "duplicates_scan_started",
+            "candidates=${candidates.size}",
+        )
+        val scan = withContext(Dispatchers.IO) {
+            DuplicateFinder().find(
+                candidates,
+                isCancelled = { CompressionRunManager.isCancelRequested },
+            )
+        }
+        if (scan.cancelled) {
+            c.cancelled = true
+            DiagnosticsRecorder.addEvent(c.diagnosticsId, "duplicates_cancelled", null)
+            return emptySet()
+        }
+        DiagnosticsRecorder.addEvent(
+            c.diagnosticsId,
+            "duplicates_found",
+            "groups=${scan.groups.size} copies=${scan.copies} bytes=${scan.bytes}",
+        )
+        for (group in scan.groups) {
+            DiagnosticsRecorder.recordDuplicateGroup(
+                c.diagnosticsId,
+                DuplicateGroupReport(
+                    hash = group.hash,
+                    sizeBytes = group.sizeBytes,
+                    keptPath = group.kept.path,
+                    duplicatePaths = group.duplicates.map { it.path },
+                ),
+            )
+        }
+        if (scan.groups.isEmpty()) return emptySet()
+        c.total = scan.copies
+        publish(c)
+
+        var mapFile: File? = null
+        var mapWritable = true
+        val mapEntries = ArrayList<DuplicateMapEntry>()
+        if (c.options.writeDuplicateMap) {
+            val target = File(
+                LocalFiles.documentsRoot(),
+                DuplicateMap.fileName(LocalFiles.timestamp()),
+            )
+            try {
+                LocalFiles.writeTextAtomic(
+                    target,
+                    DuplicateMap.render(emptyList(), LocalFiles.isoNow()),
+                )
+                mapFile = target
+                c.duplicateMapPath = target.absolutePath
+                DiagnosticsRecorder.setDuplicateMapPath(c.diagnosticsId, target.absolutePath)
+                DiagnosticsRecorder.addEvent(
+                    c.diagnosticsId,
+                    "duplicate_map_created",
+                    target.absolutePath,
+                )
+            } catch (e: Exception) {
+                mapWritable = false
+                c.warnings++
+                c.lastWarning = "Could not write the duplicate map; duplicates were not removed"
+                DiagnosticsRecorder.recordRunException(c.diagnosticsId, "duplicate_map_preflight", e)
+                DiagnosticsRecorder.addEvent(
+                    c.diagnosticsId,
+                    "duplicate_map_failed",
+                    e.message ?: "Could not create duplicate map",
+                )
+                return emptySet()
+            }
+        }
+
+        val removed = LinkedHashSet<String>()
+        var stop = false
+        for (group in scan.groups) {
+            if (stop) break
+            if (CompressionRunManager.isCancelRequested) {
+                c.cancelled = true
+                break
+            }
+            if (!waitWhilePaused(c)) {
+                c.cancelled = true
+                break
+            }
+            val kept = File(group.kept.path)
+            val keptMatches = kept.isFile && kept.length() == group.sizeBytes && try {
+                FileFingerprint.computeFull(kept) == group.hash
+            } catch (_: Exception) {
+                false
+            }
+            if (!keptMatches) {
+                c.warnings++
+                c.lastWarning = "Kept duplicate copy changed; skipped its duplicate group"
+                DiagnosticsRecorder.addEvent(
+                    c.diagnosticsId,
+                    "duplicate_group_skipped",
+                    "kept copy missing or changed: ${group.kept.path}",
+                )
+                c.processed += group.duplicates.size
+                publish(c)
+                continue
+            }
+
+            // Write the group's planned removals *before* deleting anything, so
+            // a crash mid-group still leaves a map that names every path that
+            // may have gone. The map is rewritten with the actual result after.
+            if (mapFile != null) {
+                val pending = mapEntries + DuplicateMapEntry(
+                    keptPath = group.kept.path,
+                    removedPaths = group.duplicates.map { it.path },
+                    sizeBytes = group.sizeBytes,
+                    hash = group.hash,
+                )
+                try {
+                    LocalFiles.writeTextAtomic(
+                        mapFile,
+                        DuplicateMap.render(pending, LocalFiles.isoNow()),
+                    )
+                } catch (e: Exception) {
+                    c.warnings++
+                    c.lastWarning = "Could not update the duplicate map; stopped removing duplicates"
+                    DiagnosticsRecorder.recordRunException(
+                        c.diagnosticsId,
+                        "duplicate_map_update",
+                        e,
+                    )
+                    DiagnosticsRecorder.addEvent(
+                        c.diagnosticsId,
+                        "duplicate_map_failed",
+                        e.message ?: "Could not update duplicate map",
+                    )
+                    stop = true
+                    break
+                }
+            }
+
+            val removedInGroup = ArrayList<String>()
+            for (duplicate in group.duplicates) {
+                if (CompressionRunManager.isCancelRequested) {
+                    c.cancelled = true
+                    stop = true
+                    break
+                }
+                if (!waitWhilePaused(c)) {
+                    c.cancelled = true
+                    stop = true
+                    break
+                }
+                c.currentName = duplicate.displayName
+                val duplicateFile = File(duplicate.path)
+                val verification = verifyDuplicate(duplicateFile, duplicate, group)
+                if (verification != null) {
+                    c.warnings++
+                    c.lastWarning = verification
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = duplicate.path,
+                            displayName = duplicate.displayName,
+                            kind = duplicate.kind.name,
+                            outcome = "duplicate_skipped",
+                            sourceBytes = duplicate.sizeBytes,
+                            errorCode = ErrorCode.SourceChanged.wire,
+                            errorMessage = verification,
+                        ),
+                    )
+                    DiagnosticsRecorder.addEvent(
+                        c.diagnosticsId,
+                        "duplicate_skipped",
+                        "${duplicate.path}: $verification",
+                    )
+                    c.processed++
+                    publish(c)
+                    continue
+                }
+
+                val deleted = reconciler.deleteDuplicate(duplicate)
+                if (deleted.deleted) {
+                    journal.removePath(duplicate.volume, duplicate.path)
+                    removed += duplicate.path
+                    removedInGroup += duplicate.path
+                    c.duplicatesRemoved++
+                    c.duplicateBytesFreed += duplicate.sizeBytes
+                    if (deleted.warning != null) {
+                        c.warnings++
+                        c.lastWarning = deleted.warning
+                    }
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = duplicate.path,
+                            displayName = duplicate.displayName,
+                            kind = duplicate.kind.name,
+                            outcome = "duplicate_removed",
+                            sourceBytes = duplicate.sizeBytes,
+                            outputBytes = 0L,
+                            mediaStoreWarning = deleted.warning,
+                        ),
+                    )
+                    DiagnosticsRecorder.addEvent(
+                        c.diagnosticsId,
+                        "duplicate_removed",
+                        duplicate.path,
+                    )
+                } else {
+                    c.warnings++
+                    c.lastWarning = deleted.warning ?: "Could not remove duplicate copy"
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = duplicate.path,
+                            displayName = duplicate.displayName,
+                            kind = duplicate.kind.name,
+                            outcome = "duplicate_failed",
+                            sourceBytes = duplicate.sizeBytes,
+                            errorMessage = deleted.warning ?: "Could not remove duplicate copy",
+                        ),
+                    )
+                    DiagnosticsRecorder.addEvent(
+                        c.diagnosticsId,
+                        "duplicate_failed",
+                        duplicate.path,
+                    )
+                }
+                c.processed++
+                publish(c)
+            }
+
+            if (mapFile != null && mapWritable) {
+                if (removedInGroup.isNotEmpty()) {
+                    mapEntries += DuplicateMapEntry(
+                        keptPath = group.kept.path,
+                        removedPaths = removedInGroup,
+                        sizeBytes = group.sizeBytes,
+                        hash = group.hash,
+                    )
+                }
+                try {
+                    // Also rewrites the group's pending entry when nothing was
+                    // removed, so the map never claims a surviving file is gone.
+                    LocalFiles.writeTextAtomic(
+                        mapFile,
+                        DuplicateMap.render(mapEntries, LocalFiles.isoNow()),
+                    )
+                    DiagnosticsRecorder.addEvent(
+                        c.diagnosticsId,
+                        "duplicate_map_updated",
+                        "removedInGroup=${removedInGroup.size} " +
+                            "totalRemoved=${mapEntries.sumOf { it.removedPaths.size }}",
+                    )
+                } catch (e: Exception) {
+                    mapWritable = false
+                    c.warnings++
+                    c.lastWarning = "Could not update the duplicate map; stopped removing duplicates"
+                    DiagnosticsRecorder.recordRunException(
+                        c.diagnosticsId,
+                        "duplicate_map_update",
+                        e,
+                    )
+                    DiagnosticsRecorder.addEvent(
+                        c.diagnosticsId,
+                        "duplicate_map_failed",
+                        e.message ?: "Could not update duplicate map",
+                    )
+                    stop = true
+                }
+            }
+        }
+        if (mapFile != null && mapWritable && mapEntries.isNotEmpty()) {
+            try {
+                LocalFiles.writeTextAtomic(
+                    mapFile,
+                    DuplicateMap.render(mapEntries, LocalFiles.isoNow()),
+                )
+            } catch (_: Exception) {
+                // The last failed attempt already warned; keep what was written.
+            }
+        }
+        return removed
+    }
+
+    private fun verifyDuplicate(
+        file: File,
+        candidate: MediaCandidate,
+        group: DuplicateGroup,
+    ): String? {
+        if (!file.isFile) return "Duplicate is no longer there"
+        val actualSize = file.length()
+        if (actualSize != candidate.sizeBytes || actualSize != group.sizeBytes) {
+            return "Duplicate size changed after the scan"
+        }
+        val actualMtime = file.lastModified() / 1000L
+        if (candidate.dateModifiedSeconds > 0L && actualMtime > 0L &&
+            kotlin.math.abs(actualMtime - candidate.dateModifiedSeconds) > MTIME_TOLERANCE_SECONDS
+        ) {
+            return "Duplicate modified time changed after the scan"
+        }
+        val hash = try {
+            FileFingerprint.computeFull(file)
+        } catch (_: Exception) {
+            return "Duplicate could not be re-read"
+        }
+        if (hash != group.hash) return "Duplicate bytes changed after the scan"
         return null
     }
 
@@ -344,6 +860,7 @@ class CompressionService : Service() {
             if (CompressionRunManager.isCancelRequested) {
                 if (c.paused != null) {
                     c.paused = null
+                    DiagnosticsRecorder.addEvent(c.diagnosticsId, "resumed", "cancel requested")
                     publish(c)
                 }
                 return false
@@ -352,12 +869,14 @@ class CompressionService : Service() {
             if (reason == null) {
                 if (c.paused != null) {
                     c.paused = null
+                    DiagnosticsRecorder.addEvent(c.diagnosticsId, "resumed", null)
                     publish(c)
                 }
                 return true
             }
             if (c.paused != reason) {
                 c.paused = reason
+                DiagnosticsRecorder.addEvent(c.diagnosticsId, "paused", reason.name)
                 publish(c)
             }
             delay(PAUSE_POLL_MS)
@@ -541,8 +1060,20 @@ class CompressionService : Service() {
             }
 
             else -> {
-                title = getString(R.string.notif_done_title, SizeFormat.format(c.bytesSaved))
-                text = getString(R.string.notif_done_text, c.compressed, c.failed)
+                title = getString(
+                    R.string.notif_done_title,
+                    SizeFormat.format(c.bytesSaved + c.duplicateBytesFreed),
+                )
+                text = if (c.duplicatesRemoved > 0) {
+                    getString(
+                        R.string.notif_done_text_duplicates,
+                        c.compressed,
+                        c.duplicatesRemoved,
+                        c.failed,
+                    )
+                } else {
+                    getString(R.string.notif_done_text, c.compressed, c.failed)
+                }
             }
         }
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -606,6 +1137,9 @@ class CompressionService : Service() {
                 warnings = 0,
                 lastWarning = null,
                 errorMessage = getString(R.string.error_stopped),
+                duplicatesRemoved = progress?.duplicatesRemoved ?: 0,
+                duplicateBytesFreed = progress?.duplicateBytesFreed ?: 0L,
+                duplicateMapPath = progress?.duplicateMapPath,
             )
         }
         runJob?.cancel()
@@ -619,13 +1153,20 @@ class CompressionService : Service() {
         val charging: Boolean,
     )
 
-    private class RunCounters(val mode: CompressionMode) {
+    private class RunCounters(
+        val mode: CompressionMode,
+        val options: CompressionOptions,
+    ) {
+        var diagnosticsId: String = ""
         var total = 0
         var processed = 0
         var compressed = 0
         var skipped = 0
         var failed = 0
         var bytesSaved = 0L
+        var duplicatesRemoved = 0
+        var duplicateBytesFreed = 0L
+        var duplicateMapPath: String? = null
         var currentName: String? = null
         var paused: RunGuards.PauseReason? = null
         var warnings = 0
@@ -640,8 +1181,23 @@ class CompressionService : Service() {
             skipped = skipped,
             failed = failed,
             bytesSaved = bytesSaved,
+            duplicatesRemoved = duplicatesRemoved,
+            duplicateBytesFreed = duplicateBytesFreed,
+            duplicateMapPath = duplicateMapPath,
             currentName = currentName,
             paused = paused,
+        )
+
+        fun toReportTotals(): RunTotalsReport = RunTotalsReport(
+            total = total,
+            processed = processed,
+            compressed = compressed,
+            skipped = skipped,
+            failed = failed,
+            bytesSaved = bytesSaved,
+            duplicatesRemoved = duplicatesRemoved,
+            duplicateBytesFreed = duplicateBytesFreed,
+            warnings = warnings,
         )
     }
 
@@ -659,16 +1215,25 @@ class CompressionService : Service() {
         private const val ACTION_RESUME = "page.farba.smalllight.action.RESUME_COMPRESSION"
         private const val ACTION_CANCEL = "page.farba.smalllight.action.CANCEL_COMPRESSION"
         private const val EXTRA_MODE = "mode"
+        private const val EXTRA_REMOVE_DUPLICATES = "remove_duplicates"
+        private const val EXTRA_WRITE_DUPLICATE_MAP = "write_duplicate_map"
+        private const val RUN_KIND = "compression"
 
         private const val REQUEST_OPEN = 1
         private const val REQUEST_PAUSE = 2
         private const val REQUEST_RESUME = 3
         private const val REQUEST_CANCEL = 4
 
-        fun start(context: Context, mode: CompressionMode) {
+        fun start(
+            context: Context,
+            mode: CompressionMode,
+            options: CompressionOptions = CompressionOptions(),
+        ) {
             val intent = Intent(context, CompressionService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_MODE, mode.name)
+                putExtra(EXTRA_REMOVE_DUPLICATES, options.removeDuplicates)
+                putExtra(EXTRA_WRITE_DUPLICATE_MAP, options.removeDuplicates && options.writeDuplicateMap)
             }
             ContextCompat.startForegroundService(context, intent)
         }

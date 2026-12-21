@@ -43,7 +43,28 @@ object FileFingerprint {
                 }
             }
         }
-        val hex = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-        return "$size:$hex"
+        return "$size:${hex(digest)}"
     }
+
+    /**
+     * Full-content SHA-256 identity (`size:hex`) used for duplicate removal
+     * (ADR 0015). Unlike [compute], bytes in the middle count: deleting a file
+     * is irreversible, so "same size and same ends" is not enough.
+     */
+    fun computeFull(file: File): String {
+        val size = file.length()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        FileInputStream(file).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return "$size:${hex(digest)}"
+    }
+
+    private fun hex(digest: MessageDigest): String =
+        digest.digest().joinToString("") { byte -> "%02x".format(byte) }
 }

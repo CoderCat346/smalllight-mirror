@@ -27,8 +27,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import page.farba.smalllight.MainActivity
 import page.farba.smalllight.R
+import page.farba.smalllight.core.BigLightOutputReport
+import page.farba.smalllight.core.FileOutcomeReport
 import page.farba.smalllight.core.RunGuards
+import page.farba.smalllight.core.RunTotalsReport
 import page.farba.smalllight.core.SizeFormat
+import page.farba.smalllight.data.DiagnosticsRecorder
+import page.farba.smalllight.data.DiagnosticsReporter
 import page.farba.smalllight.data.StorageAccess
 import page.farba.smalllight.engine.EnhanceEngine
 import page.farba.smalllight.engine.EnhanceFileProcessor
@@ -89,18 +94,42 @@ class EnhanceService : Service() {
 
     private suspend fun execute(items: List<EnhanceItem>) {
         val counters = Counters(items.size)
+        val diagnosticsId = DiagnosticsRecorder.startRun(kind = RUN_KIND)
+        counters.diagnosticsId = diagnosticsId
+        DiagnosticsRecorder.addEvent(diagnosticsId, "run_started", "items=${items.size}")
         var errorMessage: String? = null
         try {
             try {
                 errorMessage = runWork(items, counters)
             } catch (e: CancellationException) {
+                DiagnosticsRecorder.addEvent(diagnosticsId, "run_cancelled", "coroutine cancelled")
+                DiagnosticsRecorder.finishRun(
+                    diagnosticsId,
+                    counters.toReportTotals(),
+                    cancelled = true,
+                    errorMessage = null,
+                )
                 throw e
-            } catch (_: SecurityException) {
+            } catch (e: SecurityException) {
                 errorMessage = getString(R.string.error_storage_access)
+                DiagnosticsRecorder.recordRunException(diagnosticsId, "big_light_run", e)
             } catch (e: Exception) {
                 errorMessage = e.message ?: getString(R.string.error_unexpected)
+                DiagnosticsRecorder.recordRunException(diagnosticsId, "big_light_run", e)
             }
             val wasCancelled = counters.cancelled || EnhanceRunManager.isCancelRequested
+            DiagnosticsRecorder.addEvent(
+                diagnosticsId,
+                "run_finished",
+                "cancelled=$wasCancelled enhanced=${counters.enhanced} " +
+                    "failed=${counters.failed} outputBytes=${counters.outputBytes}",
+            )
+            DiagnosticsRecorder.finishRun(
+                diagnosticsId,
+                counters.toReportTotals(),
+                cancelled = wasCancelled,
+                errorMessage = errorMessage,
+            )
             EnhanceRunManager.finish(
                 total = counters.total,
                 enhanced = counters.enhanced,
@@ -108,6 +137,7 @@ class EnhanceService : Service() {
                 cancelled = wasCancelled,
                 errorMessage = errorMessage,
             )
+            DiagnosticsReporter.autoSaveIfEnabled(this)
             postCompletionNotification(counters, wasCancelled, errorMessage)
         } finally {
             stopForegroundCompat()
@@ -136,6 +166,18 @@ class EnhanceService : Service() {
             val cache = try {
                 copyToCache(item)
             } catch (e: IOException) {
+                DiagnosticsRecorder.recordFile(
+                    c.diagnosticsId,
+                    FileOutcomeReport(
+                        path = item.uri,
+                        displayName = item.displayName,
+                        kind = "big_light_source",
+                        outcome = "failed",
+                        sourceBytes = 0L,
+                        errorCode = "decode_failed",
+                        errorMessage = e.message ?: "Could not read picked file",
+                    ),
+                )
                 null
             }
             if (cache == null) {
@@ -161,6 +203,27 @@ class EnhanceService : Service() {
                             outputBytes = result.outputBytes,
                         ),
                     )
+                    DiagnosticsRecorder.recordBigLightOutput(
+                        c.diagnosticsId,
+                        BigLightOutputReport(
+                            sourceName = item.displayName,
+                            outputPath = result.output.absolutePath,
+                            sourceBytes = result.sourceBytes,
+                            outputBytes = result.outputBytes,
+                        ),
+                    )
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = result.output.absolutePath,
+                            displayName = item.displayName,
+                            kind = "big_light",
+                            outcome = "enhanced",
+                            sourceBytes = result.sourceBytes,
+                            outputBytes = result.outputBytes,
+                            verification = "jpeg_encoded",
+                        ),
+                    )
                     try {
                         MediaScannerConnection.scanFile(
                             this,
@@ -176,11 +239,24 @@ class EnhanceService : Service() {
                 }
 
                 is EnhanceFileProcessor.Result.Failed -> {
+                    DiagnosticsRecorder.recordFile(
+                        c.diagnosticsId,
+                        FileOutcomeReport(
+                            path = item.uri,
+                            displayName = item.displayName,
+                            kind = "big_light_source",
+                            outcome = "failed",
+                            sourceBytes = 0L,
+                            errorCode = result.code.wire,
+                            errorMessage = result.message,
+                        ),
+                    )
                     c.failed++
                 }
 
                 EnhanceFileProcessor.Result.Cancelled -> {
                     c.cancelled = true
+                    DiagnosticsRecorder.addEvent(c.diagnosticsId, "cancelled", "between tiles")
                     break
                 }
             }
@@ -199,6 +275,7 @@ class EnhanceService : Service() {
             if (EnhanceRunManager.isCancelRequested) {
                 if (c.paused != null) {
                     c.paused = null
+                    DiagnosticsRecorder.addEvent(c.diagnosticsId, "resumed", "cancel requested")
                     publish(c)
                 }
                 return false
@@ -207,12 +284,14 @@ class EnhanceService : Service() {
             if (reason == null) {
                 if (c.paused != null) {
                     c.paused = null
+                    DiagnosticsRecorder.addEvent(c.diagnosticsId, "resumed", null)
                     publish(c)
                 }
                 return true
             }
             if (c.paused != reason) {
                 c.paused = reason
+                DiagnosticsRecorder.addEvent(c.diagnosticsId, "paused", reason.name)
                 publish(c)
             }
             delay(PAUSE_POLL_MS)
@@ -447,6 +526,7 @@ class EnhanceService : Service() {
     }
 
     private class Counters(val total: Int) {
+        var diagnosticsId: String = ""
         var processed = 0
         var enhanced = 0
         var failed = 0
@@ -454,6 +534,14 @@ class EnhanceService : Service() {
         var currentName: String? = null
         var paused: RunGuards.PauseReason? = null
         var cancelled = false
+
+        fun toReportTotals(): RunTotalsReport = RunTotalsReport(
+            total = total,
+            processed = processed,
+            enhanced = enhanced,
+            failed = failed,
+            outputBytes = outputBytes,
+        )
     }
 
     companion object {
@@ -467,6 +555,7 @@ class EnhanceService : Service() {
         private const val ACTION_CANCEL = "page.farba.smalllight.action.CANCEL_ENHANCE"
         private const val EXTRA_URIS = "uris"
         private const val EXTRA_NAMES = "names"
+        private const val RUN_KIND = "big_light"
 
         private const val REQUEST_OPEN = 11
         private const val REQUEST_CANCEL = 12

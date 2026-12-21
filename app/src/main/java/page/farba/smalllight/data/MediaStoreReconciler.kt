@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import page.farba.smalllight.core.MediaCandidate
+import page.farba.smalllight.core.MediaKind
 import java.io.File
 
 /**
@@ -182,6 +183,76 @@ class MediaStoreReconciler(private val context: Context) {
             // Best effort; the atomic move is what keeps the file safe.
         }
     }
+
+    data class DeleteResult(val deleted: Boolean, val warning: String? = null)
+
+    /**
+     * Remove a verified duplicate copy, preferring the MediaStore row delete
+     * so galleries drop the item immediately, then falling back to unlinking
+     * the file when the provider refuses (ADR 0015). A provider mismatch is
+     * reported as a warning; the caller still knows whether the bytes went.
+     */
+    fun deleteDuplicate(candidate: MediaCandidate): DeleteResult {
+        val file = File(candidate.path)
+        if (!file.exists()) {
+            return DeleteResult(deleted = false, warning = "Duplicate is no longer there")
+        }
+        val resolver = context.contentResolver
+        val collection = when (candidate.kind) {
+            MediaKind.Image -> imagesCollection(candidate.volume)
+            MediaKind.Video -> videosCollection(candidate.volume)
+            MediaKind.Pdf -> documentsCollection(candidate.volume)
+        }
+        var rowRemoved = false
+        try {
+            val rows = resolver.delete(
+                ContentUris.withAppendedId(collection, candidate.id),
+                null,
+                null,
+            )
+            rowRemoved = rows > 0
+        } catch (_: Exception) {
+            // Fall through to unlinking the file directly; the file is what matters.
+        }
+        if (!file.exists()) {
+            return DeleteResult(deleted = true, warning = null)
+        }
+        val unlinked = try {
+            file.delete()
+        } catch (_: Exception) {
+            false
+        }
+        if (!unlinked) {
+            return DeleteResult(
+                deleted = false,
+                warning = "Could not remove duplicate ${candidate.displayName}",
+            )
+        }
+        if (!rowRemoved) {
+            try {
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(candidate.path),
+                    arrayOf(candidate.mimeType),
+                    null,
+                )
+            } catch (_: Exception) {
+                // The file is gone; a stale row is all that remains.
+            }
+            return DeleteResult(
+                deleted = true,
+                warning = "Removed on disk, but MediaStore did not delete its entry",
+            )
+        }
+        return DeleteResult(deleted = true, warning = null)
+    }
+
+    private fun videosCollection(volume: String): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Video.Media.getContentUri(volume)
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
 
     private fun documentsCollection(volume: String): Uri =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

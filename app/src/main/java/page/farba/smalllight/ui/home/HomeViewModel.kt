@@ -15,17 +15,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import page.farba.smalllight.core.CompressionMode
+import page.farba.smalllight.core.DuplicateFinder
+import page.farba.smalllight.core.DuplicateScan
 import page.farba.smalllight.core.LibrarySnapshot
 import page.farba.smalllight.core.MediaCandidate
 import page.farba.smalllight.core.Plan
 import page.farba.smalllight.core.Planner
 import page.farba.smalllight.core.Policy
+import page.farba.smalllight.data.DiagnosticsRecorder
 import page.farba.smalllight.data.JournalRepository
 import page.farba.smalllight.data.MediaStoreScanner
 import page.farba.smalllight.data.StorageAccess
+import page.farba.smalllight.service.CompressionOptions
 import page.farba.smalllight.service.CompressionRunManager
 import page.farba.smalllight.service.CompressionService
 import page.farba.smalllight.service.RunState
@@ -35,6 +40,14 @@ sealed interface HomeUiState {
     data object Scanning : HomeUiState
     data class Ready(val plan: Plan) : HomeUiState
     data class Failed(val message: String) : HomeUiState
+}
+
+/** Lazy exact-duplicate scan shown inside the plan confirmation (ADR 0015). */
+sealed interface DuplicateUiState {
+    data object Idle : DuplicateUiState
+    data class Scanning(val checked: Int = 0, val total: Int = 0) : DuplicateUiState
+    data class Ready(val scan: DuplicateScan) : DuplicateUiState
+    data class Failed(val message: String) : DuplicateUiState
 }
 
 /**
@@ -60,6 +73,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     val runState: StateFlow<RunState> = CompressionRunManager.state
 
+    private val _duplicateState = MutableStateFlow<DuplicateUiState>(DuplicateUiState.Idle)
+    val duplicateState: StateFlow<DuplicateUiState> = _duplicateState.asStateFlow()
+
     private var candidates: List<MediaCandidate> = emptyList()
     private var snapshot: LibrarySnapshot? = null
     private var dirty = false
@@ -67,6 +83,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
     private var silentJob: Job? = null
     private var planJob: Job? = null
+    private var duplicateJob: Job? = null
 
     /**
      * MediaStore notifies on the collection URI that changed, so all three are
@@ -126,6 +143,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun refresh() {
         silentJob?.cancel()
         scanJob?.cancel()
+        clearDuplicateScan()
         scanJob = viewModelScope.launch {
             if (!StorageAccess.isGranted(getApplication())) {
                 _uiState.value = HomeUiState.NeedsPermission
@@ -169,10 +187,68 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startCompression(mode: CompressionMode) {
-        if (!CompressionRunManager.markStarting(mode)) return
+    /**
+     * Lazily hashes same-size candidates for the opt-in duplicate checkbox.
+     * Off by default; toggling off cancels the scan and clears its preview.
+     */
+    fun setDuplicateCheckEnabled(enabled: Boolean) {
+        if (!enabled) {
+            clearDuplicateScan()
+            return
+        }
+        if (_duplicateState.value is DuplicateUiState.Scanning ||
+            _duplicateState.value is DuplicateUiState.Ready
+        ) {
+            return
+        }
+        duplicateJob?.cancel()
+        val snapshot = candidates.toList()
+        duplicateJob = viewModelScope.launch {
+            _duplicateState.value = DuplicateUiState.Scanning()
+            try {
+                val scan = withContext(Dispatchers.IO) {
+                    DuplicateFinder().find(
+                        candidates = snapshot,
+                        isCancelled = { !isActive },
+                        onProgress = { checked, total ->
+                            _duplicateState.value = DuplicateUiState.Scanning(checked, total)
+                        },
+                    )
+                }
+                _duplicateState.value = if (scan.cancelled) {
+                    DuplicateUiState.Idle
+                } else {
+                    DuplicateUiState.Ready(scan)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _duplicateState.value = DuplicateUiState.Failed(
+                    e.message ?: "Could not check for duplicates",
+                )
+            }
+        }
+    }
+
+    fun clearDuplicateScan() {
+        duplicateJob?.cancel()
+        duplicateJob = null
+        _duplicateState.value = DuplicateUiState.Idle
+    }
+
+    fun startCompression(
+        mode: CompressionMode,
+        removeDuplicates: Boolean = false,
+        writeDuplicateMap: Boolean = false,
+    ) {
+        val options = CompressionOptions(
+            removeDuplicates = removeDuplicates,
+            writeDuplicateMap = removeDuplicates && writeDuplicateMap,
+        )
+        if (!CompressionRunManager.markStarting(mode, options)) return
+        clearDuplicateScan()
         try {
-            CompressionService.start(getApplication(), mode)
+            CompressionService.start(getApplication(), mode, options)
         } catch (e: Exception) {
             CompressionRunManager.startFailed(e.message)
         }
@@ -196,9 +272,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun buildPlan(candidates: List<MediaCandidate>, policy: Policy): Plan {
         val handled = journal.handledPaths(policy, candidates)
-        return withContext(Dispatchers.Default) {
+        val plan = withContext(Dispatchers.Default) {
             planner.plan(candidates, policy, handledPaths = handled)
         }
+        DiagnosticsRecorder.recordPlan(plan, policy.mode)
+        return plan
     }
 
     private fun scheduleSilentRescan() {

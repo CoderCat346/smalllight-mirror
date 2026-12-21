@@ -6,6 +6,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import page.farba.smalllight.core.CompressionMode
 import page.farba.smalllight.core.RunGuards
 
+/** Opt-in duplicate work for one compression run (ADR 0015). */
+data class CompressionOptions(
+    val removeDuplicates: Boolean = false,
+    val writeDuplicateMap: Boolean = false,
+)
+
 /** Snapshot of one active run, updated by [CompressionService] after each file. */
 data class RunProgress(
     val mode: CompressionMode,
@@ -15,6 +21,9 @@ data class RunProgress(
     val skipped: Int = 0,
     val failed: Int = 0,
     val bytesSaved: Long = 0L,
+    val duplicatesRemoved: Int = 0,
+    val duplicateBytesFreed: Long = 0L,
+    val duplicateMapPath: String? = null,
     val currentName: String? = null,
     val paused: RunGuards.PauseReason? = null,
 )
@@ -29,7 +38,10 @@ data class RunProgress(
  */
 sealed interface RunState {
     data object Idle : RunState
-    data class Starting(val mode: CompressionMode) : RunState
+    data class Starting(
+        val mode: CompressionMode,
+        val options: CompressionOptions = CompressionOptions(),
+    ) : RunState
     data class Running(val progress: RunProgress) : RunState
     data class Finished(
         val mode: CompressionMode,
@@ -42,6 +54,9 @@ sealed interface RunState {
         val warnings: Int = 0,
         val lastWarning: String? = null,
         val errorMessage: String? = null,
+        val duplicatesRemoved: Int = 0,
+        val duplicateBytesFreed: Long = 0L,
+        val duplicateMapPath: String? = null,
     ) : RunState
 }
 
@@ -65,12 +80,15 @@ object CompressionRunManager {
      * Called on the UI thread right before startForegroundService so a double
      * tap cannot start two runs while the service is still coming up.
      */
-    fun markStarting(mode: CompressionMode): Boolean = synchronized(lock) {
+    fun markStarting(
+        mode: CompressionMode,
+        options: CompressionOptions = CompressionOptions(),
+    ): Boolean = synchronized(lock) {
         when (_state.value) {
             is RunState.Idle, is RunState.Finished -> {
                 cancelRequested = false
                 userPaused = false
-                _state.value = RunState.Starting(mode)
+                _state.value = RunState.Starting(mode, options)
                 true
             }
 
@@ -79,11 +97,14 @@ object CompressionRunManager {
     }
 
     /** Service side: make sure a Starting state exists even if the UI path was bypassed. */
-    fun ensureStarting(mode: CompressionMode) = synchronized(lock) {
+    fun ensureStarting(
+        mode: CompressionMode,
+        options: CompressionOptions = CompressionOptions(),
+    ) = synchronized(lock) {
         if (_state.value !is RunState.Starting) {
             cancelRequested = false
             userPaused = false
-            _state.value = RunState.Starting(mode)
+            _state.value = RunState.Starting(mode, options)
         }
     }
 
@@ -105,6 +126,9 @@ object CompressionRunManager {
         warnings: Int,
         lastWarning: String?,
         errorMessage: String?,
+        duplicatesRemoved: Int = 0,
+        duplicateBytesFreed: Long = 0L,
+        duplicateMapPath: String? = null,
     ) = synchronized(lock) {
         cancelRequested = false
         userPaused = false
@@ -119,6 +143,9 @@ object CompressionRunManager {
             warnings = warnings,
             lastWarning = lastWarning,
             errorMessage = errorMessage,
+            duplicatesRemoved = duplicatesRemoved,
+            duplicateBytesFreed = duplicateBytesFreed,
+            duplicateMapPath = duplicateMapPath,
         )
     }
 
