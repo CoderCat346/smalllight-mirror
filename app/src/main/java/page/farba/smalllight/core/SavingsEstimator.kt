@@ -93,7 +93,7 @@ class SavingsEstimator {
 
     private fun estimateVideo(candidate: MediaCandidate, policy: Policy): Decision {
         val mime = candidate.mimeType.lowercase()
-        if (mime !in SUPPORTED_VIDEO_MIMES) {
+        if (mime !in VideoTargets.SUPPORTED_INPUT_MIMES) {
             return Decision.Skip(SkipReason.UnsupportedFormat)
         }
         if (candidate.width <= 0 || candidate.height <= 0) {
@@ -139,14 +139,5 @@ class SavingsEstimator {
         const val PDF_MIME = "application/pdf"
         const val PDF_REDUCTION_SPACE = 0.15
         const val PDF_REDUCTION_SUPER = 0.30
-
-        val SUPPORTED_VIDEO_MIMES = setOf(
-            "video/mp4",
-            "video/quicktime",
-            "video/webm",
-            "video/x-matroska",
-            "video/3gpp",
-            "video/3gpp2",
-        )
     }
 }

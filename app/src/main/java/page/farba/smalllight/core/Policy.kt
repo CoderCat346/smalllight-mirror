@@ -36,7 +36,8 @@ data class Policy(
      */
     val policyId: String
         get() = "${mode.name.lowercase()}:q$imageQuality:d$maxImageDimension:" +
-            "${videoCodec.name}:v$maxVideoLongSide:b$videoBitsPerPixel"
+            "${videoCodec.name}:v$maxVideoLongSide:b$videoBitsPerPixel:" +
+            "f$assumedFps:a$audioBytesPerSecond:m$minSavingsRatio:s$minFileBytes"
 
     companion object {
         /**
