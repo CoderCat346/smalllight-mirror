@@ -38,6 +38,8 @@ import page.farba.smalllight.core.RunFlagsReport
 import page.farba.smalllight.core.RunGuards
 import page.farba.smalllight.core.RunTotalsReport
 import page.farba.smalllight.core.SizeFormat
+import page.farba.smalllight.core.VideoCodec
+import page.farba.smalllight.core.VideoVerifyPolicy
 import page.farba.smalllight.data.DiagnosticsRecorder
 import page.farba.smalllight.data.DiagnosticsReporter
 import page.farba.smalllight.data.JournalRepository
@@ -46,14 +48,17 @@ import page.farba.smalllight.data.MediaStoreScanner
 import page.farba.smalllight.data.StorageAccess
 import page.farba.smalllight.engine.ImageFileProcessor
 import page.farba.smalllight.engine.PdfFileProcessor
+import page.farba.smalllight.engine.VideoFileProcessor
 import java.io.File
 
 /**
- * Foreground `dataSync` service that runs an image compression pass (ADR 0011).
+ * Foreground `dataSync` service that runs a compression pass over photos,
+ * PDFs and videos (ADR 0011, 0012, 0017).
  *
- * It scans, plans images only, then walks them one at a time: pause/cancel
- * are honoured between files (never mid-write), thermal and battery guards
- * pause automatically, and every file goes through the journal, the safe
+ * It scans, plans, then walks the work one file at a time: pause/cancel are
+ * honoured between files and a running video encode is cancelled cleanly by
+ * the video engine's guard watchdog so the same file is retried after a
+ * thermal or battery pause. Every file goes through the journal, the safe
  * replace pipeline and MediaStore reconciliation.
  *
  * The run stops when the process dies; the journal's interrupted-row sweep on
@@ -99,9 +104,13 @@ class CompressionService : Service() {
                 if (runJob?.isActive == true) return START_NOT_STICKY
                 val removeDuplicates = intent.getBooleanExtra(EXTRA_REMOVE_DUPLICATES, false)
                 val writeMap = intent.getBooleanExtra(EXTRA_WRITE_DUPLICATE_MAP, false)
+                val requestedCodec = intent.getStringExtra(EXTRA_VIDEO_CODEC)
+                val videoCodec = VideoCodec.entries.firstOrNull { it.name == requestedCodec }
+                    ?: VideoCodec.H264
                 val options = CompressionOptions(
                     removeDuplicates = removeDuplicates,
                     writeDuplicateMap = removeDuplicates && writeMap,
+                    videoCodec = videoCodec,
                 )
                 CompressionRunManager.ensureStarting(mode, options)
                 startForeground(NOTIFICATION_ID, buildNotification(CompressionRunManager.state.value))
@@ -124,7 +133,8 @@ class CompressionService : Service() {
         DiagnosticsRecorder.addEvent(
             diagnosticsId,
             "run_started",
-            "mode=${mode.name} removeDuplicates=${options.removeDuplicates} " +
+            "mode=${mode.name} videoCodec=${options.videoCodec.name} " +
+                "removeDuplicates=${options.removeDuplicates} " +
                 "writeDuplicateMap=${options.writeDuplicateMap}",
         )
         var errorMessage: String? = null
@@ -190,11 +200,13 @@ class CompressionService : Service() {
 
     private suspend fun runWork(c: RunCounters): String? {
         val policy = Policy.forMode(c.mode, Build.VERSION.SDK_INT)
+            .copy(videoCodec = c.options.videoCodec)
         val scanner = MediaStoreScanner(this)
         val journal = JournalRepository(this)
         val reconciler = MediaStoreReconciler(this)
         val processor = ImageFileProcessor()
         val pdfProcessor = PdfFileProcessor(applicationContext)
+        val videoProcessor = VideoFileProcessor(applicationContext)
 
         // Recover any file a previous process death left mid-move (ADR 0005).
         journal.sweepInterrupted()
@@ -263,13 +275,10 @@ class CompressionService : Service() {
             if (c.cancelled) return null
         }
 
-        // Photos and PDFs are compressed; videos are still planned in the
-        // preview but left untouched until the video engine lands (ADR 0011, 0012).
+        // Photos, PDFs and videos are compressed in planner order (videos last
+        // because they generate the most heat; ADR 0011, 0012, 0017).
         val orderedWork = plan.executionOrder()
-        val work = orderedWork.filter {
-            (it.candidate.kind == MediaKind.Image || it.candidate.kind == MediaKind.Pdf) &&
-                it.candidate.path !in removedPaths
-        }
+        val work = orderedWork.filter { it.candidate.path !in removedPaths }
         c.total = c.processed + work.size
         DiagnosticsRecorder.addEvent(
             c.diagnosticsId,
@@ -278,6 +287,7 @@ class CompressionService : Service() {
         )
         publish(c)
 
+        var videoOrdinal = 0
         for (item in work) {
             if (CompressionRunManager.isCancelRequested) {
                 c.cancelled = true
@@ -375,7 +385,11 @@ class CompressionService : Service() {
                             reconciler.markPendingDocument(candidate.volume, candidate.id, false)
                         }
                     }
-                    when (val result = pdfProcessor.process(source, policy, hooks)) {
+                    val pdfResult = pdfProcessor.process(source, policy, hooks)
+                    if (pdfResult !is PdfFileProcessor.Result.Compressed) {
+                        reconciler.markPendingDocument(candidate.volume, candidate.id, false)
+                    }
+                    when (val result = pdfResult) {
                         is PdfFileProcessor.Result.Compressed -> {
                             journal.recordCompressed(
                                 candidate,
@@ -454,15 +468,196 @@ class CompressionService : Service() {
                     continue
                 }
 
-                MediaKind.Image -> Unit
+                MediaKind.Video -> {
+                    val deepVerify = VideoVerifyPolicy.needsDeepVerification(
+                        videoOrdinal,
+                        policy.videoCodec,
+                    )
+                    videoOrdinal++
+                    val target = VideoFileProcessor.targetFor(source)
+                    val samePath = target.absolutePath == source.absolutePath
+                    val hooks = object : VideoFileProcessor.ReplaceHooks {
+                        override fun afterReplace(source: File, target: File, replaced: Boolean) {
+                            if (samePath) {
+                                reconciler.markPendingVideo(
+                                    candidate.volume,
+                                    candidate.id,
+                                    false,
+                                )
+                            }
+                        }
+                    }
+                    var outcome: VideoFileProcessor.Result? = null
+                    while (outcome == null) {
+                        if (CompressionRunManager.isCancelRequested) {
+                            c.cancelled = true
+                            break
+                        }
+                        if (!waitWhilePaused(c)) {
+                            c.cancelled = true
+                            break
+                        }
+                        journal.beginEncoding(candidate, policy, target.absolutePath)
+                        if (samePath) {
+                            reconciler.markPendingVideo(candidate.volume, candidate.id, true)
+                        }
+                        DiagnosticsRecorder.addEvent(
+                            c.diagnosticsId,
+                            "video_started",
+                            "name=${candidate.displayName} codec=${policy.videoCodec.name} " +
+                                "deepVerify=$deepVerify",
+                        )
+                        val result = try {
+                            videoProcessor.process(
+                                source = source,
+                                target = target,
+                                policy = policy,
+                                declaredMime = candidate.mimeType,
+                                deepVerify = deepVerify,
+                                shouldAbort = {
+                                    CompressionRunManager.isCancelRequested ||
+                                        currentPauseReason() != null
+                                },
+                                hooks = hooks,
+                            )
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            if (samePath) {
+                                reconciler.markPendingVideo(candidate.volume, candidate.id, false)
+                            }
+                            throw e
+                        }
+                        if (samePath && result !is VideoFileProcessor.Result.Compressed) {
+                            reconciler.markPendingVideo(candidate.volume, candidate.id, false)
+                        }
+                        if (result is VideoFileProcessor.Result.Paused) {
+                            if (CompressionRunManager.isCancelRequested) {
+                                c.cancelled = true
+                                break
+                            }
+                            // Thermal/battery/user pause stopped the encode;
+                            // temp is gone and the original is untouched. Mark
+                            // the run paused, then wait and retry the same file.
+                            val reason = currentPauseReason()
+                            if (reason != null) {
+                                c.paused = reason
+                                DiagnosticsRecorder.addEvent(
+                                    c.diagnosticsId,
+                                    "paused",
+                                    reason.name,
+                                )
+                                publish(c)
+                            }
+                            continue
+                        }
+                        outcome = result
+                    }
+                    val completed = outcome ?: break
+                    when (completed) {
+                        is VideoFileProcessor.Result.Compressed -> {
+                            journal.recordCompressed(
+                                candidate,
+                                policy,
+                                completed.target.absolutePath,
+                                completed.outputBytes,
+                            )
+                            val reconciled = reconciler.reconcileVideo(
+                                volume = candidate.volume,
+                                candidateId = candidate.id,
+                                sourcePath = candidate.path,
+                                targetPath = completed.target.absolutePath,
+                                outputBytes = completed.outputBytes,
+                                width = completed.outputWidth,
+                                height = completed.outputHeight,
+                                durationMs = completed.durationMs,
+                                modifiedSeconds = completed.target.lastModified() / 1000L,
+                            )
+                            c.compressed++
+                            c.bytesSaved +=
+                                (completed.sourceBytes - completed.outputBytes)
+                                    .coerceAtLeast(0L)
+                            val warning = completed.warning ?: reconciled.warning
+                            if (warning != null) {
+                                c.warnings++
+                                c.lastWarning = warning
+                            }
+                            val verification = if (completed.deepVerified) {
+                                "video_end_to_end_scan+deep_" +
+                                    "${VideoVerifyPolicy.DEEP_FRAME_COUNT}_frames"
+                            } else {
+                                "video_end_to_end_scan"
+                            }
+                            DiagnosticsRecorder.recordFile(
+                                c.diagnosticsId,
+                                FileOutcomeReport(
+                                    path = candidate.path,
+                                    displayName = candidate.displayName,
+                                    kind = candidate.kind.name,
+                                    outcome = "compressed",
+                                    sourceBytes = completed.sourceBytes,
+                                    outputBytes = completed.outputBytes,
+                                    estimatedBytesAfter = estimatedAfter,
+                                    warning = completed.warning,
+                                    verification = verification,
+                                    mediaStoreWarning = reconciled.warning,
+                                ),
+                            )
+                        }
 
-                else -> {
-                    // Video and anything else is not part of this build's run.
-                    c.skipped++
+                        is VideoFileProcessor.Result.Skipped -> {
+                            journal.recordSkipped(
+                                candidate,
+                                policy,
+                                completed.code,
+                                completed.message,
+                            )
+                            c.skipped++
+                            DiagnosticsRecorder.recordFile(
+                                c.diagnosticsId,
+                                FileOutcomeReport(
+                                    path = candidate.path,
+                                    displayName = candidate.displayName,
+                                    kind = candidate.kind.name,
+                                    outcome = "skipped",
+                                    sourceBytes = completed.sourceBytes,
+                                    estimatedBytesAfter = estimatedAfter,
+                                    errorCode = completed.code.wire,
+                                    errorMessage = completed.message,
+                                ),
+                            )
+                        }
+
+                        is VideoFileProcessor.Result.Failed -> {
+                            journal.recordFailed(
+                                candidate,
+                                policy,
+                                completed.code,
+                                completed.message,
+                            )
+                            c.failed++
+                            if (c.lastWarning == null) c.lastWarning = completed.message
+                            DiagnosticsRecorder.recordFile(
+                                c.diagnosticsId,
+                                FileOutcomeReport(
+                                    path = candidate.path,
+                                    displayName = candidate.displayName,
+                                    kind = candidate.kind.name,
+                                    outcome = "failed",
+                                    sourceBytes = completed.sourceBytes,
+                                    estimatedBytesAfter = estimatedAfter,
+                                    errorCode = completed.code.wire,
+                                    errorMessage = completed.message,
+                                ),
+                            )
+                        }
+
+                        is VideoFileProcessor.Result.Paused -> Unit
+                    }
                     c.processed++
                     publish(c)
                     continue
                 }
+
+                MediaKind.Image -> Unit
             }
 
             val target = ImageFileProcessor.targetFor(source)
@@ -481,6 +676,9 @@ class CompressionService : Service() {
                 declaredMime = candidate.mimeType,
                 hooks = hooks,
             )
+            if (samePath && result !is ImageFileProcessor.Result.Compressed) {
+                reconciler.markPending(candidate.volume, candidate.id, false)
+            }
 
             when (result) {
                 is ImageFileProcessor.Result.Compressed -> {
@@ -934,6 +1132,7 @@ class CompressionService : Service() {
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_REMOVE_DUPLICATES = "remove_duplicates"
         private const val EXTRA_WRITE_DUPLICATE_MAP = "write_duplicate_map"
+        private const val EXTRA_VIDEO_CODEC = "video_codec"
         private const val RUN_KIND = "compression"
 
         private const val REQUEST_OPEN = 1
@@ -951,6 +1150,7 @@ class CompressionService : Service() {
                 putExtra(EXTRA_MODE, mode.name)
                 putExtra(EXTRA_REMOVE_DUPLICATES, options.removeDuplicates)
                 putExtra(EXTRA_WRITE_DUPLICATE_MAP, options.removeDuplicates && options.writeDuplicateMap)
+                putExtra(EXTRA_VIDEO_CODEC, options.videoCodec.name)
             }
             ContextCompat.startForegroundService(context, intent)
         }

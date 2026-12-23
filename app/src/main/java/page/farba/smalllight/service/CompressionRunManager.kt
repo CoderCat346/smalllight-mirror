@@ -5,11 +5,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import page.farba.smalllight.core.CompressionMode
 import page.farba.smalllight.core.RunGuards
+import page.farba.smalllight.core.VideoCodec
 
-/** Opt-in duplicate work for one compression run (ADR 0015). */
+/** Options for one compression run: opt-in duplicates and video codec (ADR 0015, 0017). */
 data class CompressionOptions(
     val removeDuplicates: Boolean = false,
     val writeDuplicateMap: Boolean = false,
+    val videoCodec: VideoCodec = VideoCodec.H264,
 )
 
 /** Snapshot of one active run, updated by [CompressionService] after each file. */

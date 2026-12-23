@@ -62,7 +62,13 @@ class MediaStoreReconciler(private val context: Context) {
             if (updated > 0) return Result(updated = true)
 
             // No row (or update refused): let the scanner create/refresh it.
-            return rebuildRow(resolver, old, targetPath, "MediaStore row was missing; asked the scanner to rebuild it")
+            return rebuildRow(
+                resolver,
+                old,
+                targetPath,
+                outputMime,
+                "MediaStore row was missing; asked the scanner to rebuild it",
+            )
         }
 
         // Extension changed: insert new row, then remove the old one.
@@ -73,8 +79,8 @@ class MediaStoreReconciler(private val context: Context) {
             put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedSeconds)
             put(MediaStore.MediaColumns.WIDTH, width)
             put(MediaStore.MediaColumns.HEIGHT, height)
-            old?.dateTaken?.let { put(MediaStore.Images.ImageColumns.DATE_TAKEN, it) }
-            put(MediaStore.Images.ImageColumns.DATE_ADDED, old?.dateAdded ?: modifiedSeconds)
+            old?.dateTaken?.let { put(DATE_TAKEN_COLUMN, it) }
+            put(MediaStore.MediaColumns.DATE_ADDED, old?.dateAdded ?: modifiedSeconds)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 relativePathFor(volume, targetPath)?.let {
                     put(MediaStore.MediaColumns.RELATIVE_PATH, it)
@@ -104,6 +110,100 @@ class MediaStoreReconciler(private val context: Context) {
             resolver,
             old,
             targetPath,
+            outputMime,
+            "MediaStore refused the new row; asked the scanner to rebuild it",
+        )
+    }
+
+    /**
+     * Video replacement (ADR 0005, 0017): MP4 inputs keep their path and row
+     * in place; a container change inserts a `.mp4` row preserving the old
+     * row's DATE_TAKEN/DATE_ADDED, bucket and relative path, then deletes the
+     * old row. DURATION, dimensions, size and MIME are refreshed.
+     */
+    @Suppress("DEPRECATION")
+    fun reconcileVideo(
+        volume: String,
+        candidateId: Long?,
+        sourcePath: String,
+        targetPath: String,
+        outputBytes: Long,
+        width: Int,
+        height: Int,
+        durationMs: Long,
+        modifiedSeconds: Long,
+    ): Result {
+        val resolver = context.contentResolver
+        val collection = videosCollection(volume)
+        val old = findOldRow(resolver, collection, candidateId, sourcePath)
+
+        if (targetPath == sourcePath) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.SIZE, outputBytes)
+                put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedSeconds)
+                put(MediaStore.MediaColumns.MIME_TYPE, VIDEO_MIME)
+                put(MediaStore.MediaColumns.WIDTH, width)
+                put(MediaStore.MediaColumns.HEIGHT, height)
+                put(DURATION_COLUMN, durationMs)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+            }
+            val updated = try {
+                if (old != null) resolver.update(old.uri, values, null, null) else 0
+            } catch (_: Exception) {
+                0
+            }
+            if (updated > 0) return Result(updated = true)
+
+            return rebuildRow(
+                resolver,
+                old,
+                targetPath,
+                VIDEO_MIME,
+                "MediaStore row was missing; asked the scanner to rebuild it",
+            )
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, File(targetPath).name)
+            put(MediaStore.MediaColumns.MIME_TYPE, VIDEO_MIME)
+            put(MediaStore.MediaColumns.SIZE, outputBytes)
+            put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedSeconds)
+            put(MediaStore.MediaColumns.WIDTH, width)
+            put(MediaStore.MediaColumns.HEIGHT, height)
+            put(DURATION_COLUMN, durationMs)
+            old?.dateTaken?.let { put(DATE_TAKEN_COLUMN, it) }
+            put(MediaStore.MediaColumns.DATE_ADDED, old?.dateAdded ?: modifiedSeconds)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                relativePathFor(volume, targetPath)?.let {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, it)
+                }
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            } else {
+                put(MediaStore.MediaColumns.DATA, targetPath)
+            }
+        }
+
+        val inserted = try {
+            resolver.insert(collection, values)
+        } catch (_: Exception) {
+            null
+        }
+        if (inserted != null) {
+            try {
+                old?.uri?.let { resolver.delete(it, null, null) }
+            } catch (_: Exception) {
+                // New row exists; a stale old row is cosmetic.
+            }
+            return Result(updated = true)
+        }
+
+        return rebuildRow(
+            resolver,
+            old,
+            targetPath,
+            VIDEO_MIME,
             "MediaStore refused the new row; asked the scanner to rebuild it",
         )
     }
@@ -168,6 +268,20 @@ class MediaStoreReconciler(private val context: Context) {
             )
         } catch (_: Exception) {
             Result(updated = false, warning = "MediaStore row could not be refreshed")
+        }
+    }
+
+    /** Same as [markPending] for the Video collection (ADR 0017). */
+    fun markPendingVideo(volume: String, candidateId: Long?, pending: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || candidateId == null) return
+        try {
+            val uri = ContentUris.withAppendedId(videosCollection(volume), candidateId)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, if (pending) 1 else 0)
+            }
+            context.contentResolver.update(uri, values, null, null)
+        } catch (_: Exception) {
+            // The file pipeline is still safe; reconciliation will retry.
         }
     }
 
@@ -265,6 +379,7 @@ class MediaStoreReconciler(private val context: Context) {
         resolver: android.content.ContentResolver,
         old: OldRow?,
         targetPath: String,
+        mimeType: String,
         warning: String,
     ): Result {
         try {
@@ -272,7 +387,7 @@ class MediaStoreReconciler(private val context: Context) {
         } catch (_: Exception) {
             // Best effort.
         }
-        MediaScannerConnection.scanFile(context, arrayOf(targetPath), arrayOf(outputMime), null)
+        MediaScannerConnection.scanFile(context, arrayOf(targetPath), arrayOf(mimeType), null)
         return Result(updated = false, warning = warning)
     }
 
@@ -304,8 +419,8 @@ class MediaStoreReconciler(private val context: Context) {
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DATA,
-            MediaStore.Images.ImageColumns.DATE_TAKEN,
-            MediaStore.Images.ImageColumns.DATE_ADDED,
+            DATE_TAKEN_COLUMN,
+            MediaStore.MediaColumns.DATE_ADDED,
         )
         return try {
             resolver.query(
@@ -333,8 +448,8 @@ class MediaStoreReconciler(private val context: Context) {
     private fun queryRow(resolver: android.content.ContentResolver, uri: Uri): OldRow? {
         val projection = arrayOf(
             MediaStore.MediaColumns.DATA,
-            MediaStore.Images.ImageColumns.DATE_TAKEN,
-            MediaStore.Images.ImageColumns.DATE_ADDED,
+            DATE_TAKEN_COLUMN,
+            MediaStore.MediaColumns.DATE_ADDED,
         )
         return try {
             resolver.query(uri, projection, null, null, null)?.use { cursor ->
@@ -369,6 +484,9 @@ class MediaStoreReconciler(private val context: Context) {
     private companion object {
         const val outputMime = "image/webp"
         const val DOCUMENT_MIME = "application/pdf"
+        const val VIDEO_MIME = "video/mp4"
+        const val DATE_TAKEN_COLUMN = "datetaken"
+        const val DURATION_COLUMN = "duration"
 
         fun Cursor.stringOrNull(index: Int): String? =
             if (index >= 0 && !isNull(index)) getString(index) else null
