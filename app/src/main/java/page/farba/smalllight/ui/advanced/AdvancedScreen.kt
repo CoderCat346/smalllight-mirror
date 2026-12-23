@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import page.farba.smalllight.R
+import page.farba.smalllight.core.VideoCodec
+import page.farba.smalllight.data.CompressionSettings
 import page.farba.smalllight.data.DeveloperSettings
 import page.farba.smalllight.data.DiagnosticsReporter
 import page.farba.smalllight.ui.components.AppBar
@@ -54,14 +56,16 @@ import page.farba.smalllight.ui.theme.Paper
 import page.farba.smalllight.ui.theme.PaperMuted
 import page.farba.smalllight.ui.theme.SurfaceRaised
 
-private enum class VideoCodec(val label: String) {
-    H264("H.264"),
-    HEVC("HEVC"),
-}
+private val VideoCodec.label: String
+    get() = when (this) {
+        VideoCodec.H264 -> "H.264"
+        VideoCodec.HEVC -> "HEVC"
+    }
 
 /**
- * v0.1: the controls exist so the shape can be judged, but nothing here is
- * wired to an engine yet. The banner says so rather than pretending.
+ * Advanced settings. Big Light, the video codec choice and the developer
+ * tools work today; the remaining controls are still interface previews and
+ * the banner says so rather than pretending.
  */
 @Composable
 fun AdvancedScreen(
@@ -70,7 +74,6 @@ fun AdvancedScreen(
 ) {
     var imageQuality by rememberSaveable { mutableStateOf(80) }
     var maxDimension by rememberSaveable { mutableStateOf(2048) }
-    var codec by rememberSaveable { mutableStateOf(VideoCodec.H264) }
     var shareIntake by rememberSaveable { mutableStateOf(true) }
     var onlyCharging by rememberSaveable { mutableStateOf(false) }
     var keepScreenOn by rememberSaveable { mutableStateOf(false) }
@@ -78,6 +81,7 @@ fun AdvancedScreen(
     var confirmReset by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var codec by remember { mutableStateOf(CompressionSettings.videoCodec(context)) }
     var developerMode by remember {
         mutableStateOf(DeveloperSettings.isDeveloperMode(context))
     }
@@ -130,7 +134,13 @@ fun AdvancedScreen(
                 steps = 5,
                 onValueChange = { maxDimension = it.toInt() },
             )
-            CodecSetting(selected = codec, onSelect = { codec = it })
+            CodecSetting(
+                selected = codec,
+                onSelect = {
+                    codec = it
+                    CompressionSettings.setVideoCodec(context, it)
+                },
+            )
 
             SectionHeader("Scope")
             NavSetting(
@@ -268,7 +278,7 @@ fun AdvancedScreen(
             text = {
                 Text(
                     text = "“$feature” is planned for a later milestone. " +
-                        "Photos and PDFs are already compressed from the Home screen; " +
+                        "Photos, videos and PDFs are already compressed from the Home screen; " +
                         "this control is not wired up yet.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -299,6 +309,7 @@ fun AdvancedScreen(
                         imageQuality = 80
                         maxDimension = 2048
                         codec = VideoCodec.H264
+                        CompressionSettings.setVideoCodec(context, VideoCodec.H264)
                         shareIntake = true
                         onlyCharging = false
                         keepScreenOn = false
@@ -360,7 +371,8 @@ private fun PreviewBanner() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Preview settings — Big Light works today; the sliders below are not applied yet.",
+            text = "Preview settings — Big Light, the video codec and developer tools work " +
+                "today; the sliders and other switches below are not applied yet.",
             style = MaterialTheme.typography.bodySmall,
             color = Amber,
         )
@@ -411,7 +423,9 @@ private fun CodecSetting(selected: VideoCodec, onSelect: (VideoCodec) -> Unit) {
         Text("Video codec", style = MaterialTheme.typography.bodyLarge, color = Paper)
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "H.264 plays everywhere. HEVC is smaller but needs a newer phone.",
+            text = "H.264 plays everywhere. HEVC is roughly 25–35 % smaller at the same " +
+                "quality but needs a phone with an HEVC encoder; HEVC outputs are always " +
+                "deep-verified after encoding.",
             style = MaterialTheme.typography.bodySmall,
             color = PaperMuted,
         )

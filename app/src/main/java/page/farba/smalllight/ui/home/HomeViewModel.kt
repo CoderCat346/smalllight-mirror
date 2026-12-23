@@ -26,6 +26,8 @@ import page.farba.smalllight.core.MediaCandidate
 import page.farba.smalllight.core.Plan
 import page.farba.smalllight.core.Planner
 import page.farba.smalllight.core.Policy
+import page.farba.smalllight.core.VideoCodec
+import page.farba.smalllight.data.CompressionSettings
 import page.farba.smalllight.data.DiagnosticsRecorder
 import page.farba.smalllight.data.JournalRepository
 import page.farba.smalllight.data.MediaStoreScanner
@@ -79,6 +81,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var candidates: List<MediaCandidate> = emptyList()
     private var snapshot: LibrarySnapshot? = null
     private var dirty = false
+    private var activeCodec: VideoCodec? = null
 
     private var scanJob: Job? = null
     private var silentJob: Job? = null
@@ -132,9 +135,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val codecChanged = activeCodec != currentVideoCodec()
         when (_uiState.value) {
             is HomeUiState.NeedsPermission, is HomeUiState.Failed -> refresh()
-            is HomeUiState.Ready -> if (dirty) refresh()
+            is HomeUiState.Ready -> if (dirty || codecChanged) refresh()
             is HomeUiState.Scanning -> Unit
         }
     }
@@ -152,6 +156,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = HomeUiState.Scanning
             try {
                 val result = scanner.scan()
+                activeCodec = currentVideoCodec()
                 val policy = policyFor(_mode.value)
                 val plan = buildPlan(result.candidates, policy)
                 candidates = result.candidates
@@ -179,6 +184,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (currentCandidates.isEmpty()) return
         planJob?.cancel()
         planJob = viewModelScope.launch {
+            activeCodec = currentVideoCodec()
             val policy = policyFor(_mode.value)
             val plan = buildPlan(currentCandidates, policy)
             if (_uiState.value is HomeUiState.Ready) {
@@ -244,6 +250,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val options = CompressionOptions(
             removeDuplicates = removeDuplicates,
             writeDuplicateMap = removeDuplicates && writeDuplicateMap,
+            videoCodec = currentVideoCodec(),
         )
         if (!CompressionRunManager.markStarting(mode, options)) return
         clearDuplicateScan()
@@ -302,6 +309,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 dirty = false
                 return
             }
+            activeCodec = currentVideoCodec()
             val policy = policyFor(_mode.value)
             val plan = buildPlan(result.candidates, policy)
             candidates = result.candidates
@@ -319,8 +327,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun currentVideoCodec(): VideoCodec =
+        CompressionSettings.videoCodec(getApplication())
+
     private fun policyFor(mode: CompressionMode): Policy =
         Policy.forMode(mode, Build.VERSION.SDK_INT)
+            .copy(videoCodec = currentVideoCodec())
 
     override fun onCleared() {
         try {

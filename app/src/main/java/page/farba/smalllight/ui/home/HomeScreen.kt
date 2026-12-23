@@ -74,9 +74,11 @@ import page.farba.smalllight.core.MediaKind
 import page.farba.smalllight.core.Plan
 import page.farba.smalllight.core.RunGuards
 import page.farba.smalllight.core.SizeFormat
+import page.farba.smalllight.core.VideoTargets
 import page.farba.smalllight.data.StorageAccess
 import page.farba.smalllight.service.RunProgress
 import page.farba.smalllight.service.RunState
+import java.io.File
 import page.farba.smalllight.ui.Screen
 import page.farba.smalllight.ui.components.AppBar
 import page.farba.smalllight.ui.components.ModeSelector
@@ -840,7 +842,11 @@ private fun PlanPreviewDialog(
     val top = plan.topSavings(6)
     val photos = plan.eligibleCountOf(MediaKind.Image)
     val pdfs = plan.eligibleCountOf(MediaKind.Pdf)
-    val workCount = photos + pdfs
+    val videos = plan.eligibleCountOf(MediaKind.Video)
+    val workCount = photos + pdfs + videos
+    val renamedVideos = plan.eligible
+        .map { it.candidate }
+        .filter { it.kind == MediaKind.Video && VideoTargets.changesContainer(it.path) }
     val modeName = stringResource(mode.labelRes())
     val duplicateScan = (duplicateState as? DuplicateUiState.Ready)?.scan
     val duplicateCopies = duplicateScan?.copies ?: 0
@@ -906,15 +912,41 @@ private fun PlanPreviewDialog(
                             color = PaperMuted,
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    if (workCount == 0) {
+                    if (renamedVideos.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            text = stringResource(R.string.plan_dialog_none_now),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = stringResource(R.string.plan_dialog_video_rename_heading),
+                            style = MaterialTheme.typography.labelLarge,
                             color = Paper,
                         )
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(4.dp))
+                        renamedVideos.take(6).forEach { candidate ->
+                            Text(
+                                text = stringResource(
+                                    R.string.plan_dialog_video_rename_row,
+                                    candidate.displayName,
+                                    VideoTargets.previewTargetName(candidate.path) {
+                                        File(it).exists()
+                                    },
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Amber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (renamedVideos.size > 6) {
+                            Text(
+                                text = stringResource(
+                                    R.string.plan_dialog_video_rename_more,
+                                    renamedVideos.size - 6,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PaperMuted,
+                            )
+                        }
                     }
+                    Spacer(Modifier.height(12.dp))
                 } else {
                     Text(
                         text = stringResource(R.string.plan_dialog_empty, modeName),
@@ -1254,12 +1286,6 @@ private fun RunSummaryDialog(
                         color = PaperMuted,
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = stringResource(R.string.summary_only_photos),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PaperMuted,
-                )
             }
         },
         confirmButton = {

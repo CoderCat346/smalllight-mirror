@@ -67,16 +67,18 @@
     <string name="plan_dialog_summary">Up to about %1$s could come back under %2$s. Biggest wins:</string>
     <string name="plan_dialog_more">…and %1$d more files.</string>
     <string name="plan_dialog_empty">No photo, PDF or video qualifies under %1$s right now.</string>
-    <string name="plan_dialog_note">Only photos and PDFs are compressed in this build. Videos are not changed yet.</string>
-    <string name="plan_dialog_replace_warning">Original photos and PDFs are replaced in place and cannot be restored. Make sure you do not need the originals at full quality.</string>
+    <string name="plan_dialog_note">Photos, PDFs and videos are compressed in this build. Videos keep their name unless the container changes to MP4 (listed above).</string>
+    <string name="plan_dialog_replace_warning">Original photos, PDFs and videos are replaced in place and cannot be restored. Make sure you do not need the originals at full quality.</string>
     <string name="plan_dialog_idle_note">The phone gets warm while compressing. Keep it awake and leave it alone during the run; you can pause or cancel it.</string>
     <string name="plan_dialog_confirm_files">Compress %1$d files</string>
     <string name="plan_dialog_confirm_one">Compress 1 file</string>
-    <string name="plan_dialog_none_now">No photos or PDFs to compress right now</string>
+    <string name="plan_dialog_video_rename_heading">These videos are re-saved as MP4, so their extension changes:</string>
+    <string name="plan_dialog_video_rename_row">%1$s → %2$s</string>
+    <string name="plan_dialog_video_rename_more">…and %1$d more videos change extension.</string>
     <string name="close">Close</string>
 
     <string name="state_starting_title">Getting ready…</string>
-    <string name="state_starting_body">Scanning your library for photos and PDFs to compress.</string>
+    <string name="state_starting_body">Scanning your library for photos, PDFs and videos to compress.</string>
     <string name="state_running_title">Compressing files…</string>
     <string name="state_running_paused_user">Paused</string>
     <string name="state_running_paused_thermal">Paused — phone is warm</string>
@@ -99,7 +101,6 @@
     <string name="summary_saved_none">No files were compressed.</string>
     <string name="summary_skipped_failed">%1$d skipped, %2$d failed. Failed files were left unchanged.</string>
     <string name="summary_warning">%1$d finished with a warning. %2$s</string>
-    <string name="summary_only_photos">Only photos and PDFs were processed in this build. Videos are unchanged.</string>
     <string name="summary_duplicates">Removed %1$d duplicate copies and freed %2$s.</string>
     <string name="summary_duplicate_map">Duplicate map saved to %1$s</string>
     <string name="advanced_developer_section">Developer</string>
@@ -118,9 +119,9 @@
     <string name="advanced_report_title">Diagnostics report</string>
 
     <string name="notif_channel_name">Compression progress</string>
-    <string name="notif_channel_desc">Shows progress and pause/cancel controls while photos and PDFs are compressed.</string>
+    <string name="notif_channel_desc">Shows progress and pause/cancel controls while photos, videos and PDFs are compressed.</string>
     <string name="notif_preparing">Preparing to compress</string>
-    <string name="notif_preparing_body">Scanning for photos and PDFs…</string>
+    <string name="notif_preparing_body">Scanning for photos, videos and PDFs…</string>
     <string name="notif_compressing">Compressing files</string>
     <string name="notif_paused_user">Paused</string>
     <string name="notif_paused_thermal">Paused — phone is warm</string>
@@ -151,7 +152,7 @@
     <string name="cancel">Cancel</string>
 
     <string name="coming_soon_title">Not in this build</string>
-    <string name="coming_soon_body">This control is part of the planned feature set. The compression engine and its settings arrive in the next milestones.</string>
+    <string name="coming_soon_body">This control is part of the planned feature set. Photos, videos and PDFs already compress from the Home screen; more settings arrive in later milestones.</string>
     <string name="ok">OK</string>
 
     <!-- Big Light (ADR 0013) -->

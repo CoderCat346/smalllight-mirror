@@ -77,9 +77,12 @@ fun HowItWorksScreen(onBack: () -> Unit) {
             Step(
                 number = "2",
                 title = "We make a smaller copy",
-                body = "Photos are re-saved in a newer, tighter format. In PDFs, only the " +
-                    "pictures inside are made smaller — the text and pages stay as they are. " +
-                    "Videos are not changed yet; they wait for a later build.",
+                body = "Photos are re-saved in a newer, tighter format. Videos are " +
+                    "re-encoded with the phone's hardware encoder, capped in size and bitrate; " +
+                    "audio is copied when the MP4 container can carry it and re-encoded to AAC " +
+                    "only when it cannot. A video in another container (like .mov) is saved as " +
+                    ".mp4, which the confirm dialog shows before the run. In PDFs, only the " +
+                    "pictures inside are made smaller — the text and pages stay as they are.",
             )
             Step(
                 number = "3",
@@ -106,6 +109,7 @@ fun HowItWorksScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 listOf(
                     "Signed or locked PDFs, and PDF text or links (only their pictures shrink)",
+                    "Videos in containers or codecs this phone cannot decode or encode, left untouched",
                     "Files that would shrink by less than a tenth",
                     "Anything already compressed by us",
                     "Android's own app data folders",
