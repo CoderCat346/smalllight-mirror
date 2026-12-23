@@ -6,18 +6,24 @@ swaps it in place of the original.
 
 Made by [farba](https://farba.codeberg.page).
 
-> **Status:** v0.5.1 — photo and PDF compression, Big Light, opt-in exact
-> duplicate cleanup and local developer diagnostics, built and unit-tested;
-> **awaiting a device run**. With All-files access the app scans
+> **Status:** v0.6.0 — photo, video and PDF compression, Big Light, opt-in
+> exact duplicate cleanup and local developer diagnostics, built and
+> unit-tested; **awaiting a device run**. With All-files access the app scans
 > images, videos and PDFs, estimates what could shrink, and in the confirm
-> dialog compresses **photos and PDFs** in place: each output is verified
-> (photos fully decoded and dimension-checked, PDFs rendered with Android's
-> PdfRenderer, both ≥10 % smaller), metadata-preserved, fsynced and atomically
-> moved over the original, then MediaStore is updated. A foreground
+> dialog compresses **photos, videos and PDFs** in place. Every output is
+> verified before it replaces the original: photos fully decoded and
+> dimension-checked, PDFs rendered with Android's PdfRenderer, videos scanned
+> end-to-end with duration, dimensions, audio, frame and metadata checks (a
+> sampled subset and every HEVC output also get spread-frame deep
+> verification); all must be ≥10 % smaller. Files are metadata-preserved,
+> fsynced and atomically moved, then MediaStore is updated. Videos use the
+> phone's hardware encoder (H.264 by default, HEVC optional in Advanced), keep
+> their name unless the container changes to MP4 (shown in the preview), and
+> copy audio when MP4 can carry it or fall back to AAC. A foreground
 > notification shows progress with pause/resume/cancel; thermal and
-> low-battery guards pause the run. Videos are still only estimated and the UI
-> says so — they are untouched until the video milestone. Super space saver
-> requires explicit confirmation that quality may visibly drop.
+> low-battery guards pause the run, cancelling an in-flight video encode
+> cleanly. Super space saver requires explicit confirmation that quality may
+> visibly drop.
 >
 > **Big Light** (Advanced → Big Light) is the opposite tool: pick photos that
 > were compressed too hard and an on-device FEQE model (196 KiB, bundled, MIT)
@@ -33,15 +39,23 @@ Made by [farba](https://farba.codeberg.page).
 
 ### What a run does
 
-- **Photos and PDFs, one at a time.** Images become WebP (`.jpg`/`.png` →
-  `.webp`; PNG uses lossless WebP on Android 11+, lower versions skip it);
-  PDFs keep their name and only their embedded JPEG/Flate images are
-  downsampled and re-encoded (ADR 0012).
+- **Photos, videos and PDFs, one at a time.** Images become WebP
+  (`.jpg`/`.png` → `.webp`; PNG uses lossless WebP on Android 11+, lower
+  versions skip it). Videos become MP4 via Media3 Transformer + hardware
+  `MediaCodec` (H.264 default, HEVC optional), capped in resolution, frame
+  rate and bitrate; audio is copied when MP4 can carry the codec and
+  re-encoded to AAC only when needed. PDFs keep their name and only their
+  embedded JPEG/Flate images are downsampled and re-encoded (ADR 0012, 0017).
 - **Verified replace, no backup.** The original is replaced only after the
-  output verifies and is at least 10 % smaller; originals are not restorable.
+  output verifies and is at least 10 % smaller; videos are scanned end-to-end
+  and sampled frames are decoded (always for HEVC). Originals are not
+  restorable.
 - **Resumable and safe on crash.** A Room journal and embedded XMP marker stop
   repeat compression; the next start sweeps interrupted temp/target state.
-- **Pause/cancel between files.** Active files always finish atomically.
+  Video marker and creation times are written into the MP4 XMP/mvhd boxes.
+- **Pause/cancel safely.** Pauses and cancel take effect between files, and a
+  long video encode is cancelled through a guard watchdog so the temp is
+  discarded and the same file is retried after a thermal/battery pause.
 - **Opt-in duplicate cleanup.** Exact SHA-256 matches only, chosen before
   compression; the surviving copy is deterministic and a map can record where
   removed copies used to be.
@@ -56,11 +70,11 @@ Made by [farba](https://farba.codeberg.page).
 - **Two modes.** *Space saver* targets visually lossless output. *Super space
   saver* trades visible quality for more space and warns first.
 - **Big Light.** Pick degraded photos; rebuilds detail on-device and saves an
-  enhanced copy without touching the original (photos only in v0.5).
-- **Advanced.** Big Light and developer diagnostics work today; exceptions,
-  folder-only runs, single files, per-type codec and quality settings,
-  scheduling, share-sheet intake and reset to defaults are still interface
-  previews.
+  enhanced copy without touching the original (currently photos only).
+- **Advanced.** Big Light, the video codec choice (H.264/HEVC), Reset to
+  defaults and developer diagnostics work today; the image sliders, exceptions,
+  folder-only runs, single files, scheduling, share-sheet intake and the other
+  switches are still interface previews.
 - **Nothing leaves the device.** No network permission in the release build.
 
 ## Documentation

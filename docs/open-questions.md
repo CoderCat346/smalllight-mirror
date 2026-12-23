@@ -26,6 +26,10 @@ on it when the answer arrives.
 | 18 | Duplicate identity and keeper | exact bytes only (full SHA-256); keep oldest modified, then shortest path, then lexical path | ADR 0015 |
 | 19 | Duplicate map location | `Documents/Small Light/duplicate-map-YYYYMMDD-HHMMSS.txt`, optional, local only | ADR 0015 |
 | 20 | Diagnostics output and privacy | developer mode off by default; reports under `Documents/Small Light/reports/`; no upload, no INTERNET | ADR 0016 |
+| 21 | Video output container and codec | always MP4; H.264 default, HEVC optional in Advanced; non-MP4 containers rename to `.mp4` with the new name disclosed before the run | ADR 0002, 0005, 0017 |
+| 22 | Video audio handling | copy when MP4 carries the source codec, otherwise transcode to AAC 128 kbps; silent stays silent; no AAC encoder skips the file | ADR 0002, 0017 |
+| 23 | Video deep verification sample | every fifth video (ordinal 0, 5, 10, …) and every HEVC output decode five spread frames in addition to full scan and first/last frames | ADR 0005, 0017 |
+| 24 | Exotic video formats | skip and report `unsupported_format` when the phone cannot decode/encode; no software or FFmpeg fallback in v0.6 | ADR 0002, 0007, 0017 |
 
 ## Answered
 
@@ -43,3 +47,4 @@ on it when the answer arrives.
 | Network / downloadable assets | Code never downloaded; tiny models bundled; large models only with pinned hash + user-visible download; no INTERNET permission yet | ADR 0014 |
 | Duplicate cleanup | opt-in exact copies only, before compression, with an optional path map | ADR 0015 |
 | Developer diagnostics | persisted switch, local `.md`/`.json`, optional auto-save, self-checks | ADR 0016 |
+| Video pipeline | Media3 Transformer over hardware MediaCodec, MP4 output, end-to-end verification with deep sampling, in-flight pause watchdog | ADR 0002, 0005, 0017 |

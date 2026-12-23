@@ -28,8 +28,8 @@ what it did.
   reconciliation including extension change to `.webp`.
 - Foreground `dataSync` service with progress notification, pause/resume/
   cancel, thermal/battery pauses, run summary.
-- Only photos run in this build; videos and PDFs remain estimated and the
-  dialogs say so.
+- Only photos ran in v0.3; videos and PDFs remained estimated and the dialogs
+  said so.
 
 ## v0.4 — PDF *(built, awaiting device test — ADR 0012)*
 
@@ -73,19 +73,34 @@ what it did.
   and five self-checks. No telemetry, no new permission.
 - Diagnostics schema 1 with JVM fixtures for plan replay and report totals.
 
-## v0.6 — Video
+## v0.6 — Video *(built, awaiting device test — ADR 0005, 0017; VMAF automation pending)*
 
-- Media3 Transformer engine, resolution/bitrate caps, audio copy, HEVC option.
-- Thermal and battery guards extended to long video work (guards already
-  exist for the image/PDF run).
-- Deep verification sample.
+- Media3 Transformer 1.11.1 over hardware `MediaCodec`; MP4 output capped in
+  display resolution, frame rate and bitrate, never upscaled. H.264 default,
+  HEVC optional and persisted from Advanced; `policyId` changes with the choice.
+- Audio copied when MP4 can carry the source codec, otherwise AAC at 128 kbps;
+  silent videos stay silent. No software fallback: codecs/containers the phone
+  cannot decode or encode are skipped as `unsupported_format`.
+- MP4/M4V keep their path; other containers move to a collision-safe `.mp4`
+  name listed in the preview before the run. MediaStore updates in place or
+  inserts a new row preserving dates, bucket and relative path.
+- Full end-to-end verification (all samples readable, duration within 1 %,
+  displayed dimensions, codec/audio MIME, first/last frames, XMP marker and
+  `mvhd` timestamps, ≥10 % smaller). Every fifth video and every HEVC output
+  also decode five spread frames.
+- Thermal, low-battery and user pauses now cancel an in-flight video encode
+  cleanly (750 ms watchdog), discard the temp and retry the same file after
+  the pause; cancel stops the run. Videos remain last in planner order.
+- JVM tests for video targets/verification policy/MP4 parsing (140 total);
+  instrumented `VideoEngineTest` and four synthetic FFmpeg-generated fixtures
+  are written and compile, not yet run on a device.
 
 ## v0.7 — Advanced rest of
 
 - Exceptions (folders, files), "only these folders", single-file compression.
 - Share-sheet intake (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`).
-- Per-type settings, codec choice, custom level, reset to defaults,
-  export/import.
+- Per-type settings/quality controls, custom level, wire the remaining
+  Advanced preview controls, export/import.
 - History with per-file before/after and a run report.
 
 ## v0.8 — Background
@@ -109,6 +124,8 @@ what it did.
 - Junk cleanup: empty folders, thumbnails, orphaned caches.
 - AVIF encoding where hardware supports it.
 - FFmpeg fallback for exotic containers (licence decision, ADR 0007).
+- Automated sampled VMAF quality-floor check for video outputs (short clips
+  only; the floors are ≥93 space / ≥80 super).
 - SAF-only mode for a Play-compatible variant.
 - Shizuku support for users who dislike the All-files permission.
 - Quick Settings tile / home-screen widget: "free space now".

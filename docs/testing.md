@@ -3,12 +3,13 @@
 The app's failure mode is data loss, so tests are weighted towards *not
 destroying things* rather than towards coverage percentages.
 
-Current state: 115 JVM unit tests pass (`./gradlew :app:testDebugUnitTest`),
-including duplicate finding/mapping, PDF estimation, Big Light tiling/naming
-and diagnostics fixture/schema tests. `:app:assembleDebug` and
-`:app:assembleDebugAndroidTest` succeed, and all ten instrumented test classes
-for shipped features are written and compile. Instrumented tests have not run
-yet because no device is connected (`./gradlew connectedDebugAndroidTest`).
+Current state: 140 JVM unit tests pass (`./gradlew :app:testDebugUnitTest`),
+including video target/verification-policy/MP4-parser tests, duplicate
+finding/mapping, PDF estimation, Big Light tiling/naming and diagnostics
+fixture/schema tests. `:app:assembleDebug` and
+`:app:assembleDebugAndroidTest` succeed, and all eleven instrumented test
+classes for shipped features are written and compile. Instrumented tests have
+not run yet because no device is connected (`./gradlew connectedDebugAndroidTest`).
 
 ## Layers
 
@@ -33,7 +34,9 @@ Pure Kotlin, no device, fast enough to run on every save.
 | `RunGuardsTest` | SEVERE pauses, resume only at LIGHT; low battery pauses only when not charging, threshold 15 %; thermal wins over user pause; unknown status never blocks |
 | `LibrarySnapshotTest` | Sorting by (volume, id), O(n) diff for unchanged/changed/added/removed rows, same row id on two volumes stays distinct |
 | `ArchitectureTest` | `core/` contains no `android.*` or `androidx.*` imports |
-| `SettingsTest` *(v0.6)* | Defaults, reset, export/import round-trip, unknown keys tolerated |
+| `VideoTargetsTest` *(v0.6)* | Mode caps, portrait and even dimensions, no upscaling, HEVC efficiency factor, frame-rate cap and bitrate floor; audio copy vs AAC fallback and silence; only non-MP4 containers change extension with collision-safe names; rotation display dimensions; 10 % shrink requirement and 1 % duration tolerance |
+| `VideoVerifyPolicyTest` *(v0.6)* | Every fifth video from ordinal 0 is deep-verified, negative ordinals behave like the first, HEVC is always deep-verified; basic checks first/last frames, deep checks five spread fractions |
+| `Mp4FilesTest` *(v0.6)* | `mvhd` version 0/1 creation and modification timestamps parse with leading boxes; missing/zero/broken values return `null`; the Small Light marker is read from a top-level XMP `uuid` box while foreign or missing boxes do not match |
 
 Room journal persistence is not unit-tested on the JVM because Room needs an
 Android SQLite provider; journal behaviour is covered by the instrumented
@@ -51,7 +54,7 @@ JVM.
 | `JournalTest` | written, compiles, **not run on device yet** | Room rows: encoding → done/skipped/failed, key migration on extension change, `handledPaths` fast path, marker-confirmed done, `removePath` drops only the removed duplicate's row, `sweepInterrupted` for all three crash states |
 | `MediaStoreTest` | written, compiles, **not run on device yet** | Row updated in place with `IS_PENDING` toggled; extension change inserts new row preserving `DATE_TAKEN`/`DATE_ADDED` and deletes the old one; missing row falls back to the scanner with a warning |
 | `InterruptionTest` | written, compiles, **not run on device yet** | Simulated process kill mid-encode (journal row + written temp) is swept on the next start without touching the original, and a retry compresses it |
-| `VideoEngineTest` *(v0.6)* | planned | MP4 fixture transcodes, container scans clean, duration preserved, audio survives |
+| `VideoEngineTest` *(v0.6)* | written, compiles, **not run on device yet** | H.264-encoder-gated (`assumeTrue`) tests: MP4 clip shrinks ≥10 %, carries the XMP marker and source `mvhd`/mtime, probes with preserved dimensions, audio and 1 % duration, and re-runs as `already_compressed`; rotated clip keeps displayed orientation; `.mov` writes a collision-free `.mp4` and removes the old name; truncated input fails byte-untouched with no temp; HEVC without deep verification is rejected |
 | `PdfEngineTest` | written, compiles, **not run on device yet** | Scanned PDF shrinks, page count stays 2, text extracts, `PdfRenderer` opens the replaced file; encrypted and JPEG-2000-only PDFs are skipped untouched; garbage output and wrong page count fail `PdfVerifier`; corrupt input fails decode without touching the source. PDF inputs are generated in-test with PDFBox |
 | `EnhanceEngineTest` | written, compiles, **not run on device yet** | A degraded JPEG is enhanced to the same dimensions, output is saved as a new file, the source stays byte-identical, a second run creates `-big-light-2.jpg`, and cancellation leaves no output |
 | `DuplicateDeleteTest` | written, compiles, **not run on device yet** | Verified copy is removed through MediaStore then disk and its journal row disappears; stale size/mtime/hash skips deletion and keeps the row; provider refusal still unlinks the file and reports a warning; a changed kept copy aborts its group |
@@ -74,6 +77,15 @@ Committed binaries, small but real:
 | `photo-portrait.jpg` | Stored 1600×1200 with orientation 6 (displayed 1200×1600), 121,950 B, date and GPS |
 | `screenshot.png` | 1080×2400 flat UI PNG, 17,534 B — the lossless WebP case |
 | `notes.txt` | Non-media text, also used renamed as undecodable `.jpg` input |
+| `clip-3s.mp4` | 3 s, 480×270 H.264 video + AAC audio, 531,909 B — normal MP4 transcode case |
+| `clip-mov.mov` | 1 s, 320×180 H.264 + AAC QuickTime file, 93,771 B — container change to `.mp4` |
+| `clip-rotated.mp4` | 3 s, 320×180 stored with 90° rotation (displayed 180×320), H.264 + AAC, 230,029 B — orientation preservation |
+| `clip-truncated.mp4` | Fast-start MP4 with the `mdat` tail cut off, 61,419 B — must fail untouched |
+
+Video fixtures were generated synthetically with FFmpeg 6.0 (`testsrc2` +
+`sine`) using a static development binary; FFmpeg is not shipped or included
+as a dependency (ADR 0007, 0017). No binary video fixtures are generated at
+test time.
 
 Diagnostics fixtures (`tests/fixtures/diagnostics/`):
 
@@ -82,10 +94,9 @@ Diagnostics fixtures (`tests/fixtures/diagnostics/`):
 | `plan-space-saver.json` | Planner inputs + expected totals/decisions; replayed by JVM tests |
 | `sample-report.json` | Complete schema-1 diagnostics report; parsed and checked for coherent totals |
 
-Planned for later milestones: `clip-3s.mp4`, `clip-rotated.mp4`,
-`clip-truncated.mp4` (v0.6 video). `PdfEngineTest` builds its scanned,
-encrypted and JPEG-2000 inputs in-test with PDFBox instead of committing
-binary PDF fixtures.
+`VideoEngineTest` builds its workspace by copying these assets.
+`PdfEngineTest` builds its scanned, encrypted and JPEG-2000 inputs in-test
+with PDFBox instead of committing binary PDF fixtures.
 
 Big Light model: `app/src/main/assets/models/Sensifai_Enhancement_TFLite.tflite`
 (199,952 B) with its MIT `LICENSE.txt`; provenance is recorded in
@@ -115,13 +126,22 @@ Image floor checks are implemented in `ImageEngineTest`: luma PSNR between
 the source (scaled to the output size when the mode downscales) and the
 compressed output is sampled every second pixel and must meet 40 dB (space
 saver) and 32 dB (super saver). A preset change that drops below the floor
-fails the build on a device. Video VMAF sampling is still planned for v0.6
-and will only run on short clips because it is slow.
+fails the build on a device. Video VMAF sampling is still planned and not
+automated in v0.6; it will only run on short clips because it is slow.
+`VideoEngineTest` currently asserts validity, metadata, dimensions, duration
+and ≥10 % shrink, not perceptual quality.
 
 ## What is deliberately not tested
 
 - OEM codec quirks on every SoC — impossible; mitigated by runtime
-  verification and the planned deep-verify sample (ADR 0005).
+  verification and the implemented deep-verify sample (every fifth video and
+  every HEVC output, ADR 0005, 0017).
+- Video MediaStore reconciliation on device — the same-path pending/update and
+  rename/insert paths compile in `MediaStoreReconciler` and `CompressionService`
+  but have no dedicated instrumented video test yet; `MediaStoreTest` covers the
+  shared image rename/update mechanics. It awaits a device run.
+- Paused/aborted in-flight video encodes — the watchdog and pause/retry code
+  compile, but only a device run can exercise hardware encoder cancellation.
 - MediaStore fallback `MediaScannerConnection` completing asynchronously
   within a fixed time — device-dependent; tests assert the warning path.
 - UI pixel rendering — Compose previews and manual checks cover it; screenshot

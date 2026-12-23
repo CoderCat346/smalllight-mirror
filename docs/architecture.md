@@ -12,7 +12,8 @@
 │                Markers · Paths · Run rules. Pure Kotlin.        │
 ├──────────────────────────────────────────────────────────────┤
 │ engine/        ImageEngine · PdfEngine · EnhanceEngine         │
-│                Each: encode → EncodedFile + verification      │
+│                VideoEngine (Media3) · probes & verifiers       │
+│                Each: encode → temp + verification              │
 ├──────────────────────────────────────────────────────────────┤
 │ data/          MediaStore bridge · Room journal · DataStore   │
 └──────────────────────────────────────────────────────────────┘
@@ -52,20 +53,35 @@ an ordered list plus a headline number: "3.8 GB reclaimable". The order puts
 small images first (fast wins, good progress) and videos last (heat); the
 preview list shows the biggest predicted wins first.
 
-**Confirm.** The user sees the number, the mode, how many photos and PDFs will
-be compressed and what will not be touched. Super mode adds an explicit
-acknowledgement; replacing originals in place is stated plainly. In v0.5 the
-dialog says videos are estimated but not changed yet. Since v0.5.1 it also
-offers the off-by-default exact-duplicate pass and its optional map (ADR 0015).
+**Confirm.** The user sees the number, the mode, how many photos, PDFs and
+videos will be compressed and what will not be touched. Super mode adds an
+explicit acknowledgement; replacing originals in place is stated plainly.
+Videos whose container changes to `.mp4` are listed with their new names before
+the run starts (ADR 0005, 0017). Since v0.5.1 the dialog also offers the
+off-by-default exact-duplicate pass and its optional map (ADR 0015).
 
 **Execute.** A foreground `dataSync` service owns the run and processes one
-file at a time in planner order (images smallest first, then PDFs). Per file: journal
-`encoding` → mark MediaStore row pending (same path) → encode → fsync → verify
-(full decode, dimensions, ≥10 % smaller) → copy metadata → fsync → atomic
-rename → delete old name when the extension changed → reconcile MediaStore →
+file at a time in planner order (images smallest first, then PDFs, then videos
+last because video encoding produces the most heat). Per file: journal
+`encoding` → mark MediaStore row pending (same path) → encode to the hidden
+temp file → fsync → verify → copy/embed metadata → fsync → atomic rename →
+delete the old name when the extension changed → reconcile MediaStore →
 journal `done` → plan the next file. Hooks keep a provider failure from
-aborting the file move (ADR 0011). PDFs use the same order with PDFBox +
-`PdfRenderer` in the encode/verify slots and keep their name (ADR 0012).
+aborting the file move (ADR 0011).
+
+- Images: verified by full decode, dimensions and ≥10 % smaller; `.webp`
+  extension changes are shown in the preview.
+- PDFs: PDFBox-Android recompresses embedded raster images, `PdfRenderer`
+  verifies pages and size, and the filename stays the same (ADR 0012).
+- Videos: Media3 `Transformer` over hardware `MediaCodec` writes an MP4
+  (H.264 default, HEVC optional in Advanced) capped in resolution, frame rate
+  and bitrate; audio is copied when MP4 can carry it, otherwise AAC. MP4/M4V
+  keep their path; other containers move to a collision-safe `.mp4` name shown
+  in the preview. Verification scans every sample, checks duration within 1 %,
+  displayed dimensions, codec and audio, first/last frames, the XMP marker and
+  `mvhd` timestamps, and requires ≥10 % smaller. A sampled subset (every fifth
+  video) and every HEVC output additionally decode five spread frames (ADR
+  0017).
 
 ## Duplicate pass
 
@@ -102,10 +118,13 @@ mirrors `CompressionRunManager`; thermal/battery pauses and Cancel work the
 same way.
 
 **Interruption.** Pause/cancel from the notification or the app card. They
-take effect between files: a file that started finishes its atomic replace;
-cancel keeps finished files and leaves the rest for the next run. Process
-death ends the run (`START_NOT_STICKY`); the next start sweeps `encoding` rows
-and stale temp files before scanning, finishing or retrying as the disk shows.
+take effect between files: a file that started finishes its atomic replace.
+For a long video encode, the video engine's watchdog polls the same pause/cancel
+guards every 750 ms, cancels the `Transformer` cleanly, discards the temp and
+lets the service wait and retry the same file (or stop on cancel). A cancelled
+run keeps finished files and leaves the rest for the next run. Process death
+ends the run (`START_NOT_STICKY`); the next start sweeps `encoding` rows and
+stale temp files before scanning, finishing or retrying as the disk shows.
 
 **Thermal and power.** Pure `RunGuards`: pause at `THERMAL_STATUS_SEVERE` or
 above, resume automatically at `THERMAL_STATUS_LIGHT` or below. Pause below
@@ -122,16 +141,19 @@ duplicate in the gallery.
 1. Same path: set `IS_PENDING = 1` on the existing row just before the rename.
 2. Rename the file on disk.
 3. Clear `IS_PENDING = 0`, then update `SIZE`, `DATE_MODIFIED`, `MIME_TYPE`,
-   `WIDTH`/`HEIGHT` (and `DURATION` for video later). `DATE_TAKEN`,
-   `DATE_ADDED`, bucket and relative path keep their values.
+   `WIDTH`/`HEIGHT` and (for video) `DURATION`. `DATE_TAKEN`, `DATE_ADDED`,
+   bucket and relative path keep their values.
 4. If the row is missing or the update affects zero rows, tell
    `MediaScannerConnection` to rebuild it and surface a warning.
 
-Extension changes (`.jpg`/`.png` → `.webp`) cannot update in place: a new row
-is inserted with the old row's `DATE_TAKEN`/`DATE_ADDED`, then the old row is
-deleted; if the insert is refused the scanner rebuilds the row and the result
-carries a warning. The confirmation dialog and the result both account for
-this, and the journal row moves to the new path.
+Extension changes (`.jpg`/`.png` → `.webp`, or a non-MP4 video container →
+`.mp4`) cannot update in place: a new row is inserted with the old row's
+`DATE_TAKEN`/`DATE_ADDED`, bucket/relative path and the new `MIME_TYPE`, then
+the old row is deleted; if the insert is refused the scanner rebuilds the row
+and the result carries a warning. The confirmation dialog and the result both
+account for this, and the journal row moves to the new path. The same-path
+video hook clears `IS_PENDING` on the old row if the encode is skipped or
+fails.
 
 ## Threading
 
@@ -207,9 +229,11 @@ pinned by SHA-256, user-visible, and the only permission added will be
 
 ## Settings
 
-The Advanced controls are local Compose state in this build; resetting them is a
-one-liner in the screen. Developer mode and report auto-save are the first
-persisted settings, stored in `SharedPreferences` (`DeveloperSettings`) because
-they must survive leaving the screen. A versioned settings model with
-export/import is planned for v0.7; when it lands, these two flags join it and
-the DataStore dependency can be introduced once for all settings.
+Most Advanced controls (image sliders and the preview switches) are still local
+Compose state in this build. Three choices persist in `SharedPreferences`:
+developer mode and report auto-save (`DeveloperSettings`, ADR 0016), and the
+video codec H.264/HEVC (`CompressionSettings`, ADR 0017) because the planner
+preview and the service run must agree on it and it changes `policyId`. A
+versioned settings model with export/import is planned for v0.7; when it
+lands, these flags join it and DataStore can be introduced once for all
+settings.

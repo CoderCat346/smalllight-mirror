@@ -19,7 +19,12 @@ separately and never count as device coverage.
 | Android 9 and below (API 26–28) | No thermal status API (`currentThermalStatus` is API 29+); the thermal pause guard is inert, battery guard still works |
 | Android 11+ | `Android/data` and `Android/obb` are unreachable even with All-files access; excluded from scan |
 | Android 15+ | `dataSync` foreground service has a 6 h/24 h budget; long first runs should be split by the planner once we measure real throughput |
-| OEM encoders | Some produce files that only decode on-device; deep verification samples guard against it (ADR 0005) |
+| OEM encoders | Some produce files that only decode on-device; deep verification samples guard against it (ADR 0005, 0017) |
+| Video codecs | Output is always MP4; H.264 is the default and HEVC is optional in Advanced. A phone without a decoder for the input codec or an encoder for the chosen output codec skips the video as `unsupported_format` (no software fallback) |
+| Video audio | Audio is copied when MP4 can carry it; otherwise AAC at 128 kbps is required or the video is skipped. Silent videos stay silent |
+| Video containers | `.mp4`/`.m4v` keep their path; other extensions rename to a collision-safe `.mp4` (shown in the preview). MediaStore row replacement needs confirmation on a real device |
+| Video verification time | Every output is scanned end-to-end and sampled/HEVC outputs decode extra frames, so long clips add real time and battery cost |
+| Video VMAF floor | Not automated yet; verification proves validity, metadata, dimensions, duration and shrink, not perceptual quality |
 | No wake lock | A run continues in a foreground service but the CPU may sleep if the phone dozes; keep the screen/phone awake while testing |
 | No adb device yet | Instrumented tests are compiled but not executed; no real compression pass has been recorded |
 

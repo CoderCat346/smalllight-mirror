@@ -39,11 +39,16 @@ exports cannot disagree.
 A run records:
 
 - `kind` (`compression` or `big_light`), id, start/finish, mode;
-- duplicate flags (`removeDuplicates`, `writeDuplicateMap`);
+- duplicate flags (`removeDuplicates`, `writeDuplicateMap`); video codec is
+  logged in the `run_started` event message and per-video `video_started`
+  events carry codec and `deepVerify`;
+- video verification labels `video_end_to_end_scan` or
+  `video_end_to_end_scan+deep_5_frames`;
 - cancellation and top-level error;
 - totals: total, processed, compressed, skipped, failed, bytes saved,
   duplicates removed, duplicate bytes freed, warnings, enhanced, output bytes;
-- ordered events (run start, pauses/resumes, duplicate scan, map writes, finish);
+- ordered events (run start, pauses/resumes, duplicate scan, map writes, video
+  start, finish);
 - per-file outcomes with source/output/estimated bytes, error code/message,
   warning, verification and MediaStore warning;
 - duplicate groups (hash, size, kept path, removed paths) and the map path;
@@ -61,8 +66,8 @@ Top-level object:
   "generatedAt": "2026-12-21T14:30:05+05:30",
   "app": {
     "packageName": "page.farba.smalllight",
-    "versionName": "0.5.1",
-    "versionCode": 6
+    "versionName": "0.6.0",
+    "versionCode": 7
   },
   "device": {
     "manufacturer": "Google",
@@ -150,7 +155,7 @@ rather than omitted, so consumers can rely on the key set:
     {
       "at": "2026-12-21T14:30:10+05:30",
       "kind": "run_started",
-      "message": "mode=SpaceSaver removeDuplicates=true writeDuplicateMap=true"
+      "message": "mode=SpaceSaver videoCodec=H264 removeDuplicates=true writeDuplicateMap=true"
     }
   ],
   "files": [

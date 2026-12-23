@@ -137,17 +137,18 @@ process death by design; the journal does.
 
 ### 6. v0.3 compresses images only and says so
 
-Videos and PDFs still appear in the estimate and the preview (the planner is
+At v0.3 videos and PDFs appear in the estimate and the preview (the planner is
 shared), but the run filters to `MediaKind.Image`. The confirmation dialog
 shows the number of photos, warns that originals are replaced and cannot be
 restored, asks the user to leave the phone alone, and states that videos and
 PDFs are not changed yet. The result dialog reports photos compressed, skipped
-and failed, plus any warning.
+and failed, plus any warning. Since v0.4 PDFs and since v0.6 videos join the
+same run (ADR 0012, 0017).
 
 ## Consequences
 
-- The first run is not a "clean everything" run: videos and PDFs wait for their
-  engines (v0.4, v0.5), and the UI is explicit about it.
+- Early runs were not a "clean everything" run: videos and PDFs waited for
+  their engines (v0.4, v0.6), and the UI was explicit about it.
 - A photo's filename changes to `.webp` unless it was already WebP. MediaStore
   rows are recreated with the preserved dates, but other apps that cache paths
   may briefly see a missing old path.

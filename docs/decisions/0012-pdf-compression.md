@@ -83,7 +83,8 @@ order with PDFBox and PdfRenderer in the encode/verify slots.
 
 The run's work list becomes images first, then PDFs (the planner already ranks
 them that way), with the same pause/cancel/thermal/battery guards, the same
-journal and the same summary. Videos remain untouched until v0.6.
+journal and the same summary. Videos remained untouched until v0.6, when they
+joined the same run (ADR 0017).
 
 The preview's PDF estimate is deliberately conservative: it predicts a 15 %
 reduction in Space saver and 30 % in Super space saver, and the run then reports
